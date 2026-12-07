@@ -4,6 +4,13 @@
 
 ---
 
+## Link Demo
+
+- **Video & Tài liệu Demo (Google Drive):** [Xem thư mục Demo TMC](https://drive.google.com/drive/folders/1K7LSLTcJYPc474DmhGCtyL1iIF0KqQyU?usp=drive_link)
+  - URL trực tiếp: https://drive.google.com/drive/folders/1K7LSLTcJYPc474DmhGCtyL1iIF0KqQyU?usp=drive_link
+
+---
+
 ## Tính năng nổi bật
 
 - **Mã QR động ES256 & Chống giả mạo**: Cấp phát mã QR ký số ECDSA P-256 có thời hạn ngắn (60 giây), dùng một lần (`jti` chống replay), tự động làm mới trước khi hết hạn và lưu khóa ký bền vững có hỗ trợ xoay vòng (`kid` rotation).
