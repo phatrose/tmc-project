@@ -28,7 +28,7 @@ public final class AuditQueryService {
     public Page<AuditEntry> events(ActorContext actor, UUID actorId, String action,
             Instant from, Instant to, int page, int size) {
         access.require(actor, "audit.read");
-        if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("page/size không hợp lệ");
+        vn.tmc.contracts.Pagination.validate(page, size);
         if (action != null && action.isBlank()) throw new IllegalArgumentException("action không được rỗng");
         if (from == null && to == null) {
             to = clock.instant().truncatedTo(ChronoUnit.MILLIS);

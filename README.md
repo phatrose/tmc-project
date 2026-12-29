@@ -19,6 +19,10 @@
 - **Chấm công, Điều chỉnh công & Khóa kỳ lương (Payroll)**: Tổng hợp công ngày tự động (hỗ trợ ca đêm), quy trình đề xuất/phê duyệt điều chỉnh công tách biệt vai trò (cấm tự duyệt, kiểm soát xung đột phiên bản `409` và `Idempotency-Key` chống gửi trùng), chốt kỳ và mở lại kỳ lương có lưu vết.
 - **Báo cáo, Xuất tệp & Nhật ký kiểm toán (Audit)**: Tra cứu bảng công và nhật ký bất biến theo phạm vi (`SELF` / `DEPARTMENT` / `FACTORY` / `GLOBAL`), tạo tác vụ xuất file **CSV / XLSX / PDF** bất đồng bộ và tải tệp trực tiếp trên giao diện web.
 - **Quản trị hệ thống & Phân quyền RBAC**: Quản lý nhà máy, cổng turnstile, ca làm việc, ngày lễ, trạng thái thiết bị, yêu cầu quyền riêng tư (DSR) và phân quyền chặt theo 7 vai trò (`EMPLOYEE`, `SUPERVISOR`, `HR`, `GUARD`, `ADMIN`, `EXECUTIVE`, `AUDITOR`).
+- **Sơ tán khẩn cấp một chạm (Evacuation)**: GUARD/ADMIN đã đăng nhập có quyền `gate.emergency` bấm nút SƠ TÁN (xác nhận một chạm chống bấm nhầm) là mở cổng ngay — không mật khẩu, không tái xác thực, không Action Grant; backend kiểm phiên/vai trò/phạm vi nhà máy (fail-closed), ghi audit kích hoạt/kết thúc/từ chối, trạng thái lưu DB (migration `V022`, bảng `gate_evacuation`).
+- **Đăng ký / Quên mật khẩu qua Gmail**: Đăng ký bằng Gmail (mặc định `EMPLOYEE`/`SELF`), xác minh email một lần trong 24 giờ, quên/đặt lại mật khẩu bằng liên kết một lần 15 phút, phản hồi đồng nhất chống dò tài khoản, đặt lại xong thu hồi mọi phiên cũ. Gửi thư thật qua Gmail SMTP (`TMC_SMTP_*` trong `tmc-system/.env`, dùng Gmail App Password); khi chưa cấu hình SMTP ở môi trường dev/preview, Local Dev Mailer hiện liên kết `DEV_PREVIEW` trên form và log `[DEV-MAIL]` (tắt cứng ở production).
+- **Cô lập production & UUID rút gọn trên UI**: seed tài khoản mẫu/kiosk-preview/HR-mock chỉ chạy ở profile `integration-preview`/`hr-mock`, không chạy ở `production` (khóa bằng `ProductionProfileIsolationIT`); giao diện hiển thị UUID kỹ thuật rút gọn ~8 ký tự (đầy đủ ở tooltip `title`), ưu tiên tên/mã nghiệp vụ.
+- **Chống brute-force / dò mật khẩu**: Đăng nhập, tái xác thực và xin Action Grant dùng chung throttle trong DB — 5 lần sai/15 phút theo tài khoản kích hoạt khóa lũy tiến 1/5/15 phút, 20 lần sai theo IP khóa IP, lỗi 401 đồng nhất, khi khóa trả `429` kèm `Retry-After`; thêm giới hạn tần suất cho đăng ký/xác minh/đặt lại mật khẩu và cấp QR.
 
 ---
 
@@ -26,10 +30,10 @@
 
 | Lớp / Thành phần | Công nghệ chính |
 |---|---|
-| **Central Backend** | Java 21, Spring Boot 3.5, Spring Security, Spring Data JPA / JDBC, Spring Modulith, Flyway |
+| **Central Backend** | Java 21, Spring Boot 4.2.1, Spring Security, Spring Data JPA / JDBC, Spring Modulith 2.2.0, Flyway |
 | **Edge Gate Agent** | Java 21, JDK `HttpsServer` (mTLS), SQLite (WAL mode), `java-json-canonicalization` (RFC 8785 JCS) |
 | **Cơ sở dữ liệu** | PostgreSQL 16 (Central), SQLite 3 (Edge cục bộ) |
-| **Frontend Web** | React 19, Vite 8, `jsqr` (giải mã QR trên camera), bộ sinh QR thuần JS (`qrEncoder.js`), Nginx (reverse proxy) |
+| **Frontend Web** | React 19, Vite 8, Tailwind CSS 4 (utilities, không Preflight), Radix UI (Slot/Tabs/Label — nền shadcn/ui), Lucide Icons (`lucide-react`), Motion (hiệu ứng chuyển động), `jsqr` (giải mã QR trên camera), bộ sinh QR thuần JS (`qrEncoder.js`), Nginx (reverse proxy) |
 | **Bảo mật & Ký số** | ES256 (ECDSA P-256 / JWS Compact), X.509 mTLS (`SAN URI`), BCrypt, Cookie phiên `HttpOnly; SameSite=Strict` + Bearer token |
 | **Kiểm thử & Hạ tầng** | JUnit 5, Mockito, Testcontainers (PostgreSQL 16), Node Test Runner, Docker & Docker Compose, k6 |
 
@@ -54,13 +58,13 @@ Tạo file `.env` từ mẫu (không commit file `.env` lên Git):
 cp .env.example .env
 ```
 
-Cập nhật mật khẩu cơ sở dữ liệu trong `.env` (ví dụ cho môi trường local):
+Đặt mật khẩu cơ sở dữ liệu trong `.env` (chỉ placeholder dưới đây; giá trị thật không ghi vào tài liệu/code):
 ```env
 TMC_DB_NAME=tmc
 TMC_DB_USER=tmc
 TMC_DB_PASSWORD=<mat-khau-postgres-cua-ban>
-TMC_PREVIEW_PASSWORD=123456
 ```
+Riêng preview: `TMC_PREVIEW_PASSWORD` (tối thiểu 16 ký tự) đặt trong `tmc-system/.env.verify.local` (gitignored), được `compose.preview.yml` nạp vào; thiếu file/biến thì central fail-closed, không có mật khẩu mặc định.
 
 ### 3. Khởi chạy toàn bộ hệ thống bằng Docker Compose
 Chạy ở chế độ **local preview** (PostgreSQL 16 + Central Backend + Frontend Nginx + dữ liệu tài khoản mẫu):
@@ -82,15 +86,17 @@ Sau khi các container ở trạng thái `healthy`:
 ## Cách sử dụng & Ví dụ
 
 ### 1. Tài khoản dùng thử (chế độ `integration-preview`)
-Mật khẩu mặc định từ biến `TMC_PREVIEW_PASSWORD` (ví dụ `123456`):
+Mật khẩu lấy từ biến `TMC_PREVIEW_PASSWORD` trong `.env.verify.local` trên máy chạy (không ghi trong tài liệu). Production (`compose.production.yml`) không seed tài khoản mẫu; xóa/đổi mật khẩu toàn bộ tài khoản mẫu + `test.*` trước khi dùng thật. Chi tiết: `tmc-system/central-backend/README.md` §7.
 
 | Tài khoản | Vai trò | Phạm vi | Chức năng có thể thử |
 |---|---|---|---|
+| `preview.admin` | `ADMIN`, `HR`, `EMPLOYEE` | `GLOBAL` | Quản trị, nhân sự, chấm công, báo cáo |
 | `admin` | `ADMIN`, `HR`, `EMPLOYEE` | `GLOBAL` | Quản trị (`#/admin`), Nhân sự (`#/employees`), Chấm công (`#/attendance`), Báo cáo & Xuất CSV/XLSX/PDF (`#/reports`) |
 | `hr` | `HR`, `EMPLOYEE` | `GLOBAL` | Quản lý nhân viên, phê duyệt điều chỉnh công, chốt kỳ Payroll |
 | `guard` | `GUARD`, `EMPLOYEE` | `FACTORY` | Vận hành cổng (`#/guard`), Kiosk quét QR (`#/kiosk`) |
 | `auditor` | `AUDITOR` | `GLOBAL` | Chỉ đọc & xuất nhật ký kiểm toán (`#/reports`, mọi thao tác ghi đều bị chặn) |
 | `emp` | `EMPLOYEE` | `SELF` | Xem mã QR động ES256 (`#/qr`), gửi yêu cầu điều chỉnh công |
+| `test.*` | đủ 7 vai trò (`test.employee`, `test.supervisor`, `test.hr`, `test.guard`, `test.admin`, `test.executive`, `test.auditor`) | theo cấu hình QC | Tài khoản kiểm thử tạo qua API trên preview, không seed trong code |
 
 ### 2. Ví dụ gọi API & kết quả đầu ra
 
@@ -98,7 +104,7 @@ Mật khẩu mặc định từ biến `TMC_PREVIEW_PASSWORD` (ví dụ `123456`
 ```bash
 curl -s -X POST http://127.0.0.1:8080/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"emp","password":"123456"}'
+  -d '{"username":"emp","password":"<mat-khau-preview>"}'
 ```
 
 Kết quả mẫu (`200 OK`, kèm header `Set-Cookie: tmc_session=...; HttpOnly; SameSite=Strict`):
@@ -126,7 +132,7 @@ curl -s http://127.0.0.1:8080/api/v1/me/qr-token \
 Kết quả mẫu (`200 OK`, `Cache-Control: no-store`):
 ```json
 {
-  "token": "eyJhbGciOiJFUzI1NiIsImtpZCI6InFyLS4uLiJ9.eyJzdWIiOi4uLn0.<es256-signature>",
+  "token": "<jws-es256-60-giay>",
   "expiresAt": "2026-11-28T07:21:00.000Z"
 }
 ```
@@ -136,13 +142,13 @@ Kết quả mẫu (`200 OK`, `Cache-Control: no-store`):
 ```bash
 cd tmc-system
 
-# 1. Kiểm thử Central Backend (122 unit tests + 52 PostgreSQL 16 integration tests qua Testcontainers)
+# 1. Kiểm thử Central Backend (unit + PostgreSQL 16 integration qua Testcontainers)
 mvn -B -ntp -pl central-backend -am verify -Pintegration
 
-# 2. Kiểm thử Edge Gate Agent (231 tests gồm SQLite WAL, mTLS HTTPS, Action Grant ES256 và benchmark 800 lượt quét)
+# 2. Kiểm thử Edge Gate Agent (SQLite WAL, mTLS HTTPS, Action Grant ES256)
 mvn -B -ntp -pl edge-gate-agent -am test
 
-# 3. Kiểm thử và đóng gói Frontend (32 tests + Vite build)
+# 3. Kiểm thử và đóng gói Frontend
 cd frontend && npm ci && npm test && npm run build
 ```
 
@@ -159,7 +165,8 @@ docker compose -f compose.yml -f compose.preview.yml down
 
 | Thành phần | Mô tả |
 |---|---|
-| [tmc-system/central-backend](tmc-system/central-backend) | 5 module nghiệp vụ (`usermgmt`, `qrsecurity`, `attendanceprocessing`, `reportingaudit`, `systemadmin`) và migration Flyway `V001..V013` |
+| [tmc-system/central-backend](tmc-system/central-backend) | 6 module (`usermgmt`, `qrsecurity`, `attendanceprocessing`, `reportingaudit`, `systemadmin`, `audit`), migration Flyway `V001`, `V004`–`V022` (không có `V002`/`V003`, không tái dùng hai số này; `V021` bổ sung khóa ngoại/chỉ mục cho access policy, `V022` bảng `gate_evacuation` cho sơ tán khẩn cấp); bản đồ rễ ở [central-backend/README.md](tmc-system/central-backend/README.md) |
+| [DESIGN.md](DESIGN.md) | Hệ thống thị giác TMC Control Room + quy tắc cố định giao diện |
 | [tmc-system/edge-gate-agent](tmc-system/edge-gate-agent) | 2 module Edge (`gatestation`, `edgesync`) chạy `HttpsServer` mTLS và lưu trữ cục bộ SQLite WAL |
 | [tmc-system/shared-contracts](tmc-system/shared-contracts) | DTO và hợp đồng dữ liệu dùng chung (`EventEnvelope`, `SyncBatchRequest`, `BootstrapResponse`, `QrClaims`...) |
 | [tmc-system/frontend](tmc-system/frontend) | Ứng dụng web React + Vite cho Nhân viên, Kiosk, Bảo vệ, HR, Kiểm toán và Quản trị |

@@ -64,6 +64,12 @@ class AttendanceAndQrPersistenceIT {
         UUID empId = UUID.randomUUID();
         Instant obs = Instant.parse("2026-11-28T07:55:00Z");
 
+        // Mục 6: master data UUID thật cho factory/gate/employee của event
+        // (FK lõi + CHECK UUID), không còn event mồ côi master.
+        jdbc.update("INSERT INTO admin_factories (id, name, zone_id, address, status) VALUES (?, 'Factory IT', 'Asia/Ho_Chi_Minh', '', 'ACTIVE') ON CONFLICT (id) DO NOTHING", factoryId.toString());
+        jdbc.update("INSERT INTO admin_gates (id, factory_id, edge_id, name, direction, status) VALUES (?, ?, ?, 'Gate IT', 'IN', 'ACTIVE') ON CONFLICT (id) DO NOTHING", gateId.toString(), factoryId.toString(), edgeId.toString());
+        jdbc.update("INSERT INTO employees (id, employee_code, display_name, factory_id, department_id, active, version, updated_at) VALUES (?, ?, 'Employee IT', ?, NULL, TRUE, 1, NOW()) ON CONFLICT (id) DO NOTHING", empId.toString(), "IT-" + empId.toString().substring(0, 8), factoryId.toString());
+
         AttendanceEvent event = new AttendanceEvent(
                 eventId, "ATTENDANCE_RECORDED", 1, edgeId, gateId, factoryId,
                 42L, UUID.randomUUID(), obs, obs.plusSeconds(1), empId,
@@ -114,6 +120,10 @@ class AttendanceAndQrPersistenceIT {
 
         String empId = UUID.randomUUID().toString();
         Instant t1 = Instant.parse("2026-11-28T08:00:00Z");
+        // Mục 6: FK qr_credentials.employee_id -> employees(id).
+        String qrFactoryId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO admin_factories (id, name, zone_id, address, status) VALUES (?, 'Factory QR IT', 'Asia/Ho_Chi_Minh', '', 'ACTIVE') ON CONFLICT (id) DO NOTHING", qrFactoryId);
+        jdbc.update("INSERT INTO employees (id, employee_code, display_name, factory_id, department_id, active, version, updated_at) VALUES (?, ?, 'Employee QR IT', ?, NULL, TRUE, 1, NOW()) ON CONFLICT (id) DO NOTHING", empId, "QRIT-" + empId.substring(0, 8), qrFactoryId);
         QrCredential active1 = new QrCredential(UUID.randomUUID().toString(), empId, QrCredential.State.ACTIVE, t1, null);
         credRepo1.save(active1);
 

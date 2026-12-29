@@ -1,6 +1,6 @@
 package vn.tmc.central;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
@@ -24,8 +24,14 @@ import vn.tmc.central.usermgmt.api.Authentication;
  * KHÔNG chấp nhận header tự khai (X-Edge-Auth / X-Edge-Id / X-Factory-Id) làm fallback.
  */
 @Configuration(proxyBeanMethods = false)
-@Profile("integration-preview")
+@Profile({"integration-preview", "production"})
 public class PreviewSecurityConfiguration {
+
+    /** Worker 3: HSTS khi production hoac HTTPS that; preview HTTP localhost thi khong. */
+    public static boolean shouldSendHsts(boolean production, jakarta.servlet.http.HttpServletRequest req, String cookieSecureMode) {
+        return production || vn.tmc.central.platform.CookieSecurity
+                .secure(req, cookieSecureMode);
+    }
 
     @Bean
     @Order(30)
@@ -33,9 +39,25 @@ public class PreviewSecurityConfiguration {
             HttpSecurity http,
             Authentication sessions,
             CentralMtlsDeviceAuthenticator mtlsAuthenticator,
-            ObjectMapper json
+            ObjectMapper json,
+            org.springframework.core.env.Environment environment,
+            @org.springframework.beans.factory.annotation.Value("${TMC_COOKIE_SECURE:auto}") String cookieSecureMode
     ) throws Exception {
-        http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        boolean production = environment.acceptsProfiles(
+                org.springframework.core.env.Profiles.of("production"));
+        http.headers(headers -> headers
+                        // Worker 3: HSTS chi khi production hoac request HTTPS that
+                        // (truc tiep/forwarded tu proxy noi bo); preview HTTP
+                        // localhost khong bi ghim HTTPS.
+                        .httpStrictTransportSecurity(hsts -> hsts.disable())
+                        .addHeaderWriter((req, res) -> {
+                            boolean https = shouldSendHsts(production, req, cookieSecureMode);
+                            if (https && !res.containsHeader("Strict-Transport-Security")) {
+                                res.setHeader("Strict-Transport-Security",
+                                        "max-age=31536000; includeSubDomains");
+                            }
+                        }))
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(c -> c.disable())
                 .requestCache(c -> c.disable())
                 .formLogin(c -> c.disable())
@@ -69,6 +91,14 @@ public class PreviewSecurityConfiguration {
                                 SecurityContextHolder.getContext().setAuthentication(
                                         new UsernamePasswordAuthenticationToken(actor, bearer, List.of()));
                             } catch (RuntimeException ex) {
+                                // Endpoint public (đăng ký/xác minh/quên/đặt lại mật khẩu):
+                                // Bearer cũ/hỏng không được biến lỗi validation thành 401;
+                                // bỏ credential và để controller kiểm tra field (400).
+                                if (SessionCookieFilter.isPublicAuthPath(req.getRequestURI())) {
+                                    SecurityContextHolder.clearContext();
+                                    chain.doFilter(req, res);
+                                    return;
+                                }
                                 PlatformErrors.write(json, req, res, 401, "UNAUTHENTICATED", "Invalid session.", false);
                                 return;
                             }
@@ -77,7 +107,12 @@ public class PreviewSecurityConfiguration {
                     }
                 }, UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(a -> a
-                        .requestMatchers("/actuator/health", "/api/v1/auth/login").permitAll()
+                        .requestMatchers("/error", "/actuator/health", "/api/v1/auth/login",
+                                "/api/v1/auth/register", "/api/v1/auth/resend-verification",
+                                "/api/v1/auth/verify-email", "/api/v1/auth/forgot-password",
+                                "/api/v1/auth/reset-password").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/v1/auth/login-appearance", "/api/v1/auth/login-appearance/image").permitAll()
                         .requestMatchers("/api/v1/attendance/adjustments/legacy-*").denyAll()
                         .requestMatchers("/api/v1/attendance/sync", "/api/v1/qr/keys/refresh", "/api/v1/edge/**")
                         .hasAuthority("ROLE_EDGE_DEVICE")

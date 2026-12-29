@@ -27,7 +27,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * - Vào liên tiếp (CONSECUTIVE_ENTRY)
  * - Ra liên tiếp (CONSECUTIVE_EXIT)
  * - Quét lặp nhanh trong 30s (RAPID_REPEAT_SCAN - BR-03)
- * - Replay JTI giữa các cổng khác nhau (CROSS_GATE_REPLAY - BR-13)
+ * - Replay JTI giữa các cổng khác nhau: từ Mục 5 bị chặn DUPLICATE,
+ *   không tạo event thứ hai (dấu vết CROSS_GATE_REPLAY nằm ở sync_conflicts)
  */
 public class AnomalyDetectionTest {
 
@@ -120,7 +121,7 @@ public class AnomalyDetectionTest {
     }
 
     @Test
-    @DisplayName("BR-13: Phát hiện token cùng JTI được quét tại 2 cổng khác nhau (CROSS_GATE_REPLAY)")
+    @DisplayName("BR-13/Mục 5: token cùng JTI quét tại 2 cổng khác nhau bị chặn DUPLICATE")
     void testCrossGateReplayDetection() {
         UUID emp1 = UUID.nameUUIDFromBytes("EMP_REPLAY_1".getBytes());
         UUID emp2 = UUID.nameUUIDFromBytes("EMP_REPLAY_2".getBytes());
@@ -134,10 +135,11 @@ public class AnomalyDetectionTest {
         EventEnvelope envGate2 = createEnvelope(emp2, "IN", GATE_2, sharedJti, time2, 2);
 
         service.synchronize(new SyncBatchRequest(UUID.randomUUID(), List.of(envGate1)));
-        service.synchronize(new SyncBatchRequest(UUID.randomUUID(), List.of(envGate2)));
+        var ack = service.synchronize(new SyncBatchRequest(UUID.randomUUID(), List.of(envGate2)));
 
-        AttendanceEvent secondEvent = repository.findByEventId(envGate2.eventId()).orElseThrow();
-        assertTrue(secondEvent.getFlags().contains(AttendanceAnomaly.CROSS_GATE_REPLAY.name()),
-                "Sự kiện thứ hai dùng cùng JTI tại cổng khác phải bị gắn cờ CROSS_GATE_REPLAY");
+        assertEquals(vn.tmc.contracts.SyncBatchAck.Status.DUPLICATE, ack.acks().get(0).status(),
+                "Mục 5: cùng JTI ở cổng khác phải bị chặn DUPLICATE, không còn ACCEPTED gắn cờ");
+        assertTrue(repository.findByEventId(envGate2.eventId()).isEmpty(),
+                "Không được tạo event thứ hai dùng lại JTI");
     }
 }

@@ -14,15 +14,20 @@ import vn.tmc.central.qrsecurity.internal.model.QrCredential;
 import vn.tmc.central.qrsecurity.internal.service.*;
 import vn.tmc.central.qrsecurity.internal.key.*;
 /** PHỤ TRÁCH: Task 8 — tích hợp với Task 6. QR credentials & revocations lưu PostgreSQL (V011); signing key vẫn là fixture trong preview. */
-@Configuration(proxyBeanMethods=false) @Profile("integration-preview")
+@Configuration(proxyBeanMethods=false) @Profile({"integration-preview", "production"})
 public class PreviewQrConfiguration {
  @Bean QrCredentialService previewQr(
          EmployeeManagement employees,
          Clock clock,
          @Autowired(required = false) JdbcTemplate jdbcTemplate,
          @Autowired(required = false) PlatformTransactionManager txManager,
-         @org.springframework.beans.factory.annotation.Value("${TMC_QR_KEYSTORE_PATH:}") String keystorePath
+         @org.springframework.beans.factory.annotation.Value("${TMC_QR_KEYSTORE_PATH:}") String keystorePath,
+         org.springframework.core.env.Environment env,
+         @Autowired(required = false) vn.tmc.central.audit.api.SecurityAuditPort audit
  ){
+  if (env.acceptsProfiles(org.springframework.core.env.Profiles.of("production")) && (keystorePath == null || keystorePath.isBlank())) {
+   throw new IllegalStateException("TMC_QR_KEYSTORE_PATH is required in production profile");
+  }
   QrCredentialRepository repo = jdbcTemplate != null
           ? new JdbcQrCredentialRepository(jdbcTemplate, txManager)
           : new QrCredentialRepository(){
@@ -42,10 +47,10 @@ public class PreviewQrConfiguration {
           ? java.nio.file.Path.of(keystorePath)
           : java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "tmc-preview-keystore", "qr-signing-keys.json");
   QrSigningKeyProvider keyProvider = new FileBackedSigningKeyProvider(resolvedKeystore, clock);
-  return new QrCredentialService(repo,employees,keyProvider,revocationStore,clock);
+  return new QrCredentialService(repo,employees,keyProvider,revocationStore,clock,audit,txManager);
  }
- @Bean @org.springframework.core.annotation.Order(20)
- ApplicationRunner seedQr(QrCredentialService qr,Authentication auth,@org.springframework.beans.factory.annotation.Value("${TMC_PREVIEW_PASSWORD:123456}") String password){return args->{
+ @Bean @Profile("integration-preview") @org.springframework.core.annotation.Order(20)
+ ApplicationRunner seedQr(QrCredentialService qr,Authentication auth,@org.springframework.beans.factory.annotation.Value("${TMC_PREVIEW_PASSWORD}") String password){return args->{
   var admin=auth.authenticate(new Authentication.LoginRequest("preview.admin",password));
   try{
    ensureCredential(qr,admin.actor(),admin.actor().employeeId());

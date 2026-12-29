@@ -2,6 +2,7 @@ package vn.tmc.central.systemadmin.internal.service;
 
 import vn.tmc.central.systemadmin.api.GateManagement;
 import vn.tmc.central.systemadmin.api.GateView;
+import vn.tmc.central.systemadmin.internal.MasterDataIds;
 import vn.tmc.central.systemadmin.internal.model.DeviceStatus;
 import vn.tmc.central.systemadmin.internal.model.Gate;
 import vn.tmc.central.systemadmin.internal.repository.DeviceStatusRepository;
@@ -65,13 +66,15 @@ public final class GateConfigurationService implements GateManagement {
 
     @Override
     public GateView registerGate(String id, String factoryId, String edgeId, String name, String direction, String turnstileApiId) {
-        Objects.requireNonNull(id, "gateId must not be null");
-        Objects.requireNonNull(factoryId, "factoryId must not be null");
-        Objects.requireNonNull(direction, "direction must not be null");
+        if (id == null || id.isBlank()) throw new IllegalArgumentException("id: bắt buộc khác rỗng.");
+        if (factoryId == null || factoryId.isBlank()) throw new IllegalArgumentException("factoryId: bắt buộc khác rỗng.");
+        if (direction == null || direction.isBlank()) throw new IllegalArgumentException("direction: bắt buộc là IN hoặc OUT.");
 
-        if (id.isBlank()) {
-            throw new IllegalArgumentException("Mã cổng không được để trống");
-        }
+        // Mục 6: gate/factory/edge thống nhất miền UUID như event chấm công.
+        id = MasterDataIds.requireUuid(id, "Mã cổng (gateId)");
+        factoryId = MasterDataIds.requireUuid(factoryId, "Mã nhà máy (factoryId)");
+        edgeId = edgeId == null || edgeId.isBlank() ? null
+                : MasterDataIds.requireUuid(edgeId, "Mã edge (edgeId)");
 
         // Kiểm tra nhà máy tồn tại
         if (factoryRepository.findById(factoryId).isEmpty()) {
@@ -86,19 +89,21 @@ public final class GateConfigurationService implements GateManagement {
             }
         }
 
-        Gate gate = new Gate(id, factoryId, edgeId, name, direction, turnstileApiId, "ACTIVE");
+        String safeName = vn.tmc.central.validation.DisplayTextValidator.requireSafeName("name", name, 200);
+        Gate gate = new Gate(id, factoryId, edgeId, safeName, direction, turnstileApiId, "ACTIVE");
         repository.save(gate);
 
-        // Khởi tạo trạng thái thiết bị trong hệ thống giám sát
+        // Đăng ký master data không phải heartbeat: thiết bị bắt đầu OFFLINE,
+        // chưa có heartbeat/IP/firmware cho tới khi thiết bị thật báo về.
         deviceStatusRepository.save(new DeviceStatus(
             id,
             "GATE",
-            name != null && !name.isBlank() ? name : id,
+            safeName,
             factoryId,
-            "ONLINE",
-            Instant.now(),
-            "v2.0.4",
-            "192.168.10.x",
+            "OFFLINE",
+            null,
+            null,
+            null,
             null
         ));
 
@@ -107,8 +112,8 @@ public final class GateConfigurationService implements GateManagement {
 
     @Override
     public GateView updateGateStatus(String gateId, String newStatus) {
-        Objects.requireNonNull(gateId, "gateId must not be null");
-        Objects.requireNonNull(newStatus, "newStatus must not be null");
+        if (gateId == null || gateId.isBlank()) throw new IllegalArgumentException("gateId: bắt buộc khác rỗng.");
+        if (newStatus == null || newStatus.isBlank()) throw new IllegalArgumentException("status: bắt buộc khác rỗng.");
 
         Gate existing = repository.findById(gateId)
             .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy cổng: " + gateId));
@@ -128,23 +133,8 @@ public final class GateConfigurationService implements GateManagement {
             normalizedStatus
         );
         repository.save(updated);
-
-        // Cập nhật trạng thái giám sát
-        deviceStatusRepository.findById(gateId).ifPresent(dev -> {
-            String devStatus = normalizedStatus.equals("ACTIVE") ? "ONLINE" : (normalizedStatus.equals("MAINTENANCE") ? "WARNING" : "OFFLINE");
-            deviceStatusRepository.save(new DeviceStatus(
-                dev.deviceId(),
-                dev.deviceType(),
-                dev.name(),
-                dev.factoryId(),
-                devStatus,
-                Instant.now(),
-                dev.firmwareVersion(),
-                dev.ipAddress(),
-                normalizedStatus.equals("MAINTENANCE") ? "Thiết bị đang bảo trì" : null
-            ));
-        });
-
+        // Đổi trạng thái cấu hình không làm mới heartbeat thiết bị: giữ nguyên
+        // bản ghi thiết bị, kết nối thật vẫn suy từ heartbeat gần nhất.
         return toView(updated);
     }
 
@@ -168,6 +158,8 @@ public final class GateConfigurationService implements GateManagement {
     }
 
     private GateView toView(Gate g) {
+        var linked = AdministrationService.linkedDevices(
+                g.id(), g.edgeId(), deviceStatusRepository.findAll());
         return new GateView(
             g.id(),
             g.factoryId(),
@@ -175,7 +167,9 @@ public final class GateConfigurationService implements GateManagement {
             g.name(),
             g.direction(),
             g.turnstileApiId(),
-            g.status()
+            g.status(),
+            AdministrationService.gateConnectionStatus(g.status(), linked, Instant.now()),
+            AdministrationService.latestHeartbeat(linked)
         );
     }
 }

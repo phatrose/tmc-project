@@ -18,6 +18,20 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+  # SMTP cho xác minh email / quên mật khẩu. Để trống = chưa cấu hình:
+  # hệ thống báo rõ NOT_CONFIGURED, không giả vờ đã gửi email.
+  mail:
+    host: ${TMC_SMTP_HOST:}
+    port: ${TMC_SMTP_PORT:587}
+    username: ${TMC_SMTP_USERNAME:}
+    password: ${TMC_SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${TMC_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${TMC_SMTP_STARTTLS:true}
 server:
   port: ${PORT:8080}
   shutdown: graceful
@@ -26,6 +40,11 @@ server:
     include-stacktrace: never
     include-binding-errors: never
 management:
+  health:
+    # SMTP là tùy chọn (chưa cấu hình thì báo NOT_CONFIGURED ở luồng auth);
+    # không để mail health làm actuator/health thành 503.
+    mail:
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -35,3 +54,11 @@ management:
       show-details: never
       probes:
         enabled: true
+# AGY Round 3 (2) default-deny access policy: nhân viên chưa được gán
+# Access Policy bị chặn quét (OUTSIDE_POLICY + audit) ở mọi cấu hình
+# strict/mặc định. CHỈ profile integration-preview mới bật true
+# (application-integration-preview.yml) để kiosk preview không khóa cứng
+# khi seed chưa tạo policy.
+tmc:
+  policy:
+    allow-unassigned-preview: false

@@ -6,11 +6,6 @@ import org.junit.jupiter.api.Test;
 import vn.tmc.central.attendanceprocessing.api.Adjustment;
 import vn.tmc.central.attendanceprocessing.api.AdjustmentDecision;
 import vn.tmc.central.attendanceprocessing.api.AdjustmentRequest;
-import vn.tmc.central.attendanceprocessing.api.AdjustmentRequestCommand;
-import vn.tmc.central.attendanceprocessing.api.AdjustmentReviewCommand;
-import vn.tmc.central.attendanceprocessing.api.AdjustmentStatus;
-import vn.tmc.central.attendanceprocessing.api.AdjustmentType;
-import vn.tmc.central.attendanceprocessing.api.AttendanceAdjustmentView;
 import vn.tmc.central.attendanceprocessing.internal.model.DailyAttendanceRecord;
 import vn.tmc.central.attendanceprocessing.internal.repository.InMemoryAttendanceRepository;
 import vn.tmc.central.attendanceprocessing.internal.service.AttendanceAdjustmentService;
@@ -52,23 +47,23 @@ public class AttendanceAdjustmentTest {
     @BeforeEach
     void setUp() {
         repository = new InMemoryAttendanceRepository();
-        service = new AttendanceAdjustmentService(repository, repository);
+        service = new AttendanceAdjustmentService(repository, repository, empId -> FACTORY_ID.toString(), empId -> null, null);
 
         empContext = new ActorContext(
                 USER_EMP,
                 USER_EMP,
                 List.of(Role.EMPLOYEE),
-                List.of("attendance.view"),
+                List.of("employee.self"),
                 List.of(FACTORY_ID),
                 List.of(),
-                "EMPLOYEE"
+                "SELF"
         );
 
         hrContext = new ActorContext(
                 USER_HR,
                 USER_HR,
                 List.of(Role.HR),
-                List.of("attendance.approve", "attendance.view"),
+                List.of("attendance.approve", "attendance.read"),
                 List.of(FACTORY_ID),
                 List.of(),
                 "FACTORY"
@@ -210,22 +205,5 @@ public class AttendanceAdjustmentTest {
         // Kiểm tra lịch sử điều chỉnh được ghi nhận
         assertEquals(1, repository.findHistoriesByAdjustmentId(created.id()).size());
         assertEquals("APPROVED", repository.findHistoriesByAdjustmentId(created.id()).get(0).getAction());
-    }
-
-    @Test
-    @DisplayName("Hỗ trợ phương thức tương thích ngược cũ (AdjustmentRequestCommand / AdjustmentReviewCommand)")
-    void testLegacyAdjustmentFlow() {
-        LocalDate workDate = LocalDate.of(2026, 11, 15);
-        AttendanceAdjustmentView view = service.requestAdjustment(new AdjustmentRequestCommand(
-                "EMP001",
-                workDate,
-                AdjustmentType.ADD_OUT,
-                Instant.now(),
-                null,
-                "Quên quẹt thẻ ra",
-                "EMP001"
-        ));
-        assertNotNull(view);
-        assertEquals(AdjustmentStatus.PENDING, view.status());
     }
 }

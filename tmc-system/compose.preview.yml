@@ -1,6 +1,11 @@
 # PHỤ TRÁCH: Task 8. Local preview only; never a production default.
+# TMC_PREVIEW_PASSWORD nạp từ .env.verify.local (gitignored, chỉ có trên máy local);
+# thiếu file hoặc thiếu biến thì central fail-closed khi khởi động, không còn mật khẩu mặc định.
 services:
   central:
+    env_file:
+      - .env.verify.local
     environment:
       SPRING_PROFILES_ACTIVE: integration-preview
-      TMC_PREVIEW_PASSWORD: ${TMC_PREVIEW_PASSWORD:-123456}
+      # Local Dev Mailer: chi preview local, production ep tat trong code.
+      TMC_DEV_MAILER: "true"

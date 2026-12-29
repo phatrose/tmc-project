@@ -26,10 +26,39 @@ public final class AttendanceReportService implements ReportingQueries {
     @Override
     public Page<DailyAttendance> dailyRecords(ActorContext actor, AttendanceFilter filter) {
         access.require(actor, "report.read");
+        // Dữ liệu chấm công thô cần thêm attendance.read/approve (riêng SELF
+        // đọc của mình cần employee.self). EXECUTIVE chỉ có report.read nên
+        // chỉ xem được báo cáo tổng hợp (dashboard), không đọc dòng thô;
+        // trả 403 sạch thay vì để nguồn chấm công ném SecurityException -> 500.
+        boolean rawAllowed = actor.permissions().contains("attendance.read")
+                || actor.permissions().contains("attendance.approve")
+                || ("SELF".equals(actor.scope()) && actor.permissions().contains("employee.self"));
+        if (!rawAllowed)
+            throw new ReportingException("FORBIDDEN",
+                    "Không có quyền đọc dữ liệu chấm công chi tiết; chỉ được xem báo cáo tổng hợp", 403);
         var records = records(actor, filter);
         int start = (int) Math.min((long) filter.page() * filter.size(), records.size());
         int end = Math.min(start + filter.size(), records.size());
         return new Page<>(records.subList(start, end), filter.page(), filter.size(), records.size());
+    }
+
+    /**
+     * Đọc nội bộ CHỈ để tính báo cáo tổng hợp (dashboard): actor đã qua
+     * report.read + factory scope ở caller, kết quả chỉ dùng đếm số lượng,
+     * không bao giờ trả dòng thô ra ngoài. Actor dẫn xuất giữ nguyên danh
+     * tính/role/scope/factory/department nên mọi kiểm tra scope ở nguồn
+     * chấm công và ở records() vẫn áp dụng như actor gốc; chỉ bổ sung
+     * attendance.read/employee.read để qua cổng permission của nguồn.
+     */
+    public List<DailyAttendance> aggregateRecords(ActorContext actor, AttendanceFilter filter) {
+        access.require(actor, "report.read");
+        access.factory(actor, filter.factoryId());
+        var permissions = new java.util.ArrayList<>(actor.permissions());
+        if (!permissions.contains("attendance.read")) permissions.add("attendance.read");
+        if (!permissions.contains("employee.read")) permissions.add("employee.read");
+        var aggregateActor = new ActorContext(actor.userId(), actor.employeeId(), actor.roles(),
+                permissions, actor.factoryIds(), actor.departmentIds(), actor.scope());
+        return records(aggregateActor, filter);
     }
 
     public List<DailyAttendance> records(ActorContext actor, AttendanceFilter filter) {
@@ -49,8 +78,15 @@ public final class AttendanceReportService implements ReportingQueries {
         long total = -1;
         long received = 0;
         for (int page = 0; total < 0 || received < total; page++) {
-            var result = queries.dailyRecords(actor, new AttendanceFilter(filter.factoryId(), employeeId,
-                    filter.from(), filter.to(), page, 100));
+            Page<DailyAttendance> result;
+            try {
+                result = queries.dailyRecords(actor, new AttendanceFilter(filter.factoryId(), employeeId,
+                        filter.from(), filter.to(), page, 100));
+            } catch (SecurityException denied) {
+                // Nguồn chấm công từ chối vì thiếu quyền/scope: 403 sạch,
+                // không để lọt thành 500 ở tầng báo cáo/export.
+                throw new ReportingException("FORBIDDEN", "Không có quyền đọc dữ liệu chấm công trong phạm vi này", 403);
+            }
             if (result == null || result.page() != page || result.size() != 100 || result.totalElements() < 0
                     || (total >= 0 && total != result.totalElements()) || result.items().size() > 100
                     || (result.items().isEmpty() && received < result.totalElements()))

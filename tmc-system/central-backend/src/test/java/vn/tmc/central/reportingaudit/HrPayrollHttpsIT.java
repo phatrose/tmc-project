@@ -86,7 +86,7 @@ class HrPayrollHttpsIT extends ReportingIntegrationFixture {
     @Test void malformedRecordIdentifiersAndNumericStringsAreRejected()throws Exception{
         night();close();byte[] original=db.jdbc.queryForObject("SELECT payload FROM export_batches",byte[].class);
         for(String field:List.of("employeeId","workedMinutes")) {
-            var body=json.readTree(original);var row=(com.fasterxml.jackson.databind.node.ObjectNode)body.get("records").get(0);
+            var body=json.readTree(original);var row=(tools.jackson.databind.node.ObjectNode)body.get("records").get(0);
             if(field.equals("employeeId"))row.putNull(field);else row.put(field,"480");
             var request=HttpRequest.newBuilder(origin.resolve("/hr/v1/payroll/batches"))
                     .header("Authorization","Bearer fixture-only-service-credential").header("Content-Type","application/json")

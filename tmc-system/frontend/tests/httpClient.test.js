@@ -79,3 +79,16 @@ test('rejects path escapes before sending token', async () => {
   }
   assert.equal(sent, 0);
 });
+
+test('public auth posts are exempt from idempotency key and send CSRF header', async () => {
+  const seen = [];
+  const request = createHttpClient({ fetchImpl: async (url, options) => {
+    seen.push([url, options.headers.get('X-TMC-CSRF'), options.headers.has('Idempotency-Key')]);
+    return json({ ok: true });
+  }});
+  for (const path of ['/auth/register', '/auth/forgot-password', '/auth/reset-password', '/auth/verify-email']) {
+    assert.deepEqual(await request(path, { method: 'POST', body: {}, auth: false }), { ok: true });
+  }
+  assert.deepEqual(seen.map(([, csrf, hasKey]) => [csrf, hasKey]),
+    [['1', false], ['1', false], ['1', false], ['1', false]]);
+});

@@ -1,6 +1,6 @@
 package vn.tmc.edge.gatestation;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import vn.tmc.contracts.AttendancePayload.Direction;
 import vn.tmc.contracts.BootstrapResponse;
 import vn.tmc.contracts.BootstrapResponse.EmployeePolicy;

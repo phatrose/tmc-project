@@ -17,9 +17,9 @@ import vn.tmc.central.usermgmt.internal.repository.DepartmentRepository;
 import vn.tmc.central.usermgmt.internal.repository.EmployeeRepository;
 import vn.tmc.central.usermgmt.internal.repository.PolicyAssignmentRepository;
 import vn.tmc.central.usermgmt.internal.repository.UserAccountRepository;
-import vn.tmc.central.usermgmt.internal.service.EmployeeNotFoundException;
+import vn.tmc.central.usermgmt.api.EmployeeNotFoundException;
 import vn.tmc.central.usermgmt.internal.service.EmployeeService;
-import vn.tmc.central.usermgmt.internal.service.ForbiddenException;
+import vn.tmc.central.usermgmt.api.ForbiddenException;
 import vn.tmc.central.usermgmt.internal.service.VersionConflictException;
 
 import java.util.List;
@@ -103,8 +103,9 @@ class EmployeeServiceTest {
         Employee other = new Employee("EMP002", "Trần Thị B", "FAC-01", "DEPT-01", true);
         when(employeeRepository.findById(other.getId())).thenReturn(Optional.of(other));
 
+        // Worker 3: ngoài scope == không tồn tại (404), chống existence oracle.
         assertThatThrownBy(() -> employeeService.getEmployee(selfActor, other.getId()))
-                .isInstanceOf(ForbiddenException.class);
+                .isInstanceOf(vn.tmc.central.usermgmt.api.EmployeeNotFoundException.class);
     }
 
     @Test
@@ -140,8 +141,8 @@ class EmployeeServiceTest {
     @DisplayName("listEmployees: trả về PageResponse đúng cấu hình phân trang")
     void listEmployees_pagedResult() {
         Employee emp = new Employee("EMP005", "Hoàng Văn E", "FAC-01", null, true);
-        when(employeeRepository.findByFactoryId(eq("FAC-01"), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(emp)));
+        when(employeeRepository.findByFactoryId("FAC-01"))
+                .thenReturn(List.of(emp));
 
         PageResponse<EmployeeView> result = employeeService.listEmployees(adminActor, "FAC-01", null, null, 0, 20);
 

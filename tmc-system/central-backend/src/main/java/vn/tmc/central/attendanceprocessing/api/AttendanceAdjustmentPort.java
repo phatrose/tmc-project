@@ -3,7 +3,6 @@ package vn.tmc.central.attendanceprocessing.api;
 import vn.tmc.central.usermgmt.api.ActorContext;
 import vn.tmc.contracts.Page;
 
-import java.util.List;
 import java.util.UUID;
 
 /**
@@ -26,8 +25,4 @@ public interface AttendanceAdjustmentPort {
      */
     Page<Adjustment> queryAdjustments(ActorContext context, UUID employeeId, String state, int page, int size);
 
-    // Tiện ích tương thích ngược
-    AttendanceAdjustmentView requestAdjustment(AdjustmentRequestCommand command);
-    AttendanceAdjustmentView reviewAdjustment(AdjustmentReviewCommand command);
-    List<AttendanceAdjustmentView> queryAdjustments(String employeeId, AdjustmentStatus status);
 }

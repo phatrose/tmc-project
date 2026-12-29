@@ -1,6 +1,9 @@
 // PHỤ TRÁCH: Task 5 / Task 8. Client API Quản trị hệ thống nối Central Backend.
 export function createAdminApi(request) {
   return {
+    listFactories({ signal } = {}) {
+      return request('/admin/factories', { signal });
+    },
     listGates({ factoryId, signal } = {}) {
       const q = factoryId && factoryId !== 'ALL' ? `?factoryId=${encodeURIComponent(factoryId)}` : '';
       return request(`/admin/gates${q}`, { signal });

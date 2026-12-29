@@ -1,6 +1,6 @@
 package vn.tmc.central.reportingaudit.internal.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.springframework.core.Ordered;

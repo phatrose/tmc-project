@@ -25,8 +25,20 @@ public class UserAccount {
     @Column(name = "id", nullable = false, updatable = false, length = 36)
     private String id;
 
-    @Column(name = "username", nullable = false, unique = true, length = 64)
+    @Column(name = "username", nullable = false, unique = true, length = 254)
     private String username;
+
+    @Column(name = "email", length = 254)
+    private String email;
+
+    @Column(name = "display_name", length = 200)
+    private String displayName;
+
+    @Column(name = "email_verified", nullable = false)
+    private boolean emailVerified;
+
+    @Column(name = "email_verified_at")
+    private Instant emailVerifiedAt;
 
     @Column(name = "password_hash", nullable = false, length = 255)
     private String passwordHash;
@@ -80,8 +92,27 @@ public class UserAccount {
         this.createdAt = Instant.now();
     }
 
+    /** Tài khoản đăng ký bằng Gmail: username = email chuẩn hóa, chờ xác minh. */
+    public UserAccount(String email, String displayName, String passwordHash,
+                       List<Role> roles, String scope) {
+        this(email, passwordHash, null, roles, List.of(), List.of(), scope);
+        this.email = email;
+        this.displayName = displayName;
+        this.emailVerified = false;
+    }
+
     public String getId() { return id; }
     public String getUsername() { return username; }
+    public String getEmail() { return email; }
+    public String getDisplayName() { return displayName; }
+    public boolean isEmailVerified() { return emailVerified; }
+    public Instant getEmailVerifiedAt() { return emailVerifiedAt; }
+    /** Tài khoản cũ/preview không có email thì không bị chặn xác minh. */
+    public boolean isPendingEmailVerification() { return email != null && !email.isBlank() && !emailVerified; }
+    public void markEmailVerified(Instant now) {
+        this.emailVerified = true;
+        this.emailVerifiedAt = now;
+    }
     public String getPasswordHash() { return passwordHash; }
     public String getEmployeeId() { return employeeId; }
     public List<Role> getRoles() { return Collections.unmodifiableList(roles); }

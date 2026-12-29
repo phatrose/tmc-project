@@ -17,6 +17,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 public final class PayrollExportService implements PayrollExportPort {
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(PayrollExportService.class);
     private final PayrollRepository repository;
     private final ReportingRepository idempotency;
     private final java.util.function.Supplier<PayrollAttendance> attendance;
@@ -57,9 +59,27 @@ public final class PayrollExportService implements PayrollExportPort {
                 .orElseThrow(()->ReportingException.unavailable("batch của kỳ đã đóng")));
         if(scheduled&&period.state()==Period.State.REOPENED)return Optional.empty();
         if(period.state()!=Period.State.OPEN&&period.state()!=Period.State.REOPENED)throw invalid("Kỳ đang được xử lý");
-        for(var edge:configuration().edgeHealth(factory)) {
+        // Không bỏ qua kỳ cũ chưa chốt: mọi kỳ từ kỳ đầu tiên có dữ liệu tới
+        // kỳ liền trước phải đã CLOSED, chốt đúng thứ tự.
+        var earliest=java.util.stream.Stream.of(repository.firstPeriod(factory),attendance().firstKnownPeriod(factory))
+                .flatMap(Optional::stream).min(Comparator.naturalOrder());
+        if(earliest.isPresent()&&earliest.get().isBefore(month)) {
+            var closed=new java.util.HashSet<>(repository.closedPeriodsBefore(factory,month));
+            for(var prior=earliest.get();prior.isBefore(month);prior=prior.plusMonths(1))
+                if(!closed.contains(prior))
+                    throw invalid("Kỳ "+prior+" chưa chốt; phải chốt các kỳ theo đúng thứ tự trước kỳ "+month);
+        }
+        // Điều kiện Edge thật: không có edge nào đăng ký cho nhà máy thì không
+        // thể xác minh hàng đợi sync đã rỗng -> chặn chốt, không coi là 0.
+        // pending/failed âm nghĩa là edge chưa từng báo cáo hàng đợi (chưa biết).
+        var edges=configuration().edgeHealth(factory);
+        if(edges.isEmpty())
+            throw invalid("Chưa có Edge nào đăng ký cho nhà máy; không xác minh được dữ liệu sync để chốt kỳ");
+        for(var edge:edges) {
             if(!"ONLINE".equals(edge.mode())||edge.pendingCount()!=0||edge.failedCount()!=0)
-                throw invalid("Dữ liệu Edge chưa sẵn sàng để chốt");
+                throw invalid("Dữ liệu Edge chưa sẵn sàng để chốt (edge "+edge.edgeId()
+                        +", mode "+edge.mode()+", pending "+edge.pendingCount()
+                        +", failed "+edge.failedCount()+")");
         }
         repository.period(new Period(factory,month.toString(),Period.State.CLOSING,period.version(),null));
         var source=attendance().freeze(factory,month,period.version());
@@ -72,6 +92,8 @@ public final class PayrollExportService implements PayrollExportPort {
         repository.history(new PeriodHistory(UUID.randomUUID(),factory,month.toString(),PeriodHistory.Action.CLOSE,actor,reason,now,period.version()));
         audit.append(new AuditDraft(actor,device,factory,"PERIOD_CLOSE","PERIOD",factory+"/"+month,
                 AuditEntry.Result.SUCCESS,now,correlation,reason));
+        LOG.info("payroll_event action=PERIOD_CLOSE factory={} period={} actor={} scheduled={}",
+                factory, month, actor, scheduled);
         repository.period(new Period(factory,month.toString(),Period.State.CLOSED,period.version(),now));
         return Optional.of(batch);
     }
@@ -92,6 +114,7 @@ public final class PayrollExportService implements PayrollExportPort {
                     repository.period(period);Instant at=now();UUID user=UUID.fromString(actor.userId());
                     repository.history(new PeriodHistory(UUID.randomUUID(),factory,month.toString(),PeriodHistory.Action.REOPEN,user,reason,at,next));
                     audit.append(new AuditDraft(user,null,factory,"PERIOD_REOPEN","PERIOD",factory+"/"+month,AuditEntry.Result.SUCCESS,at,correlation,reason));
+                    LOG.info("payroll_event action=PERIOD_REOPEN factory={} period={} actor={}", factory, month, user);
                     return period;
                 }));
     }
@@ -106,7 +129,7 @@ public final class PayrollExportService implements PayrollExportPort {
         if(actor==null)throw new ReportingException("UNAUTHENTICATED","Cần đăng nhập",401);
         if(!actor.roles().contains(Role.HR))access.require(actor,"audit.read");
         wholeFactory(actor,factory);
-        if(page<0||size<1||size>100)throw new IllegalArgumentException("page/size không hợp lệ");
+        vn.tmc.contracts.Pagination.validate(page,size);
         return repository.history(factory,month,page,size);
     }
     public void warnDeadline(UUID factory,YearMonth month) {

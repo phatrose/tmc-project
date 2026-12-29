@@ -10,9 +10,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
+import vn.tmc.central.audit.api.AuditEvent;
+import vn.tmc.central.audit.api.SecurityAuditPort;
 import vn.tmc.central.qrsecurity.api.QrCredentialView;
 import vn.tmc.central.qrsecurity.api.QrIssuer;
 import vn.tmc.central.qrsecurity.api.QrKeySetQuery;
@@ -70,6 +72,10 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
     private final QrSigningKeyProvider keyProvider;
     private final QrRevocationStore revocationStore;
     private final Clock clock;
+    /** Mục 7: audit cấp/thu hồi credential; noop khi test thủ công. */
+    private final SecurityAuditPort audit;
+    /** Mục 7: transaction cho mutation + audit + revocation cùng commit. */
+    private final org.springframework.transaction.support.TransactionTemplate txTemplate;
 
     public QrCredentialService(QrCredentialRepository repository,
                                EmployeeManagement employeeManagement,
@@ -81,6 +87,37 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
         this.keyProvider = Objects.requireNonNull(keyProvider, "keyProvider");
         this.revocationStore = Objects.requireNonNull(revocationStore, "revocationStore");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.audit = SecurityAuditPort.noop();
+        this.txTemplate = null;
+    }
+
+    public QrCredentialService(QrCredentialRepository repository,
+                               EmployeeManagement employeeManagement,
+                               QrSigningKeyProvider keyProvider,
+                               QrRevocationStore revocationStore,
+                               Clock clock,
+                               SecurityAuditPort audit,
+                               org.springframework.transaction.PlatformTransactionManager txManager) {
+        this.repository = Objects.requireNonNull(repository, "repository");
+        this.employeeManagement = Objects.requireNonNull(employeeManagement, "employeeManagement");
+        this.keyProvider = Objects.requireNonNull(keyProvider, "keyProvider");
+        this.revocationStore = Objects.requireNonNull(revocationStore, "revocationStore");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.audit = audit != null ? audit : SecurityAuditPort.noop();
+        this.txTemplate = txManager != null
+                ? new org.springframework.transaction.support.TransactionTemplate(txManager) : null;
+    }
+
+    private QrCredentialView inTransaction(java.util.function.Supplier<QrCredentialView> work) {
+        return txTemplate != null ? txTemplate.execute(status -> work.get()) : work.get();
+    }
+
+    private void auditCredential(ActorContext actor, EmployeeView employee, String action,
+                                 String credentialId, String reason) {
+        // Chỉ định danh + lý do nghiệp vụ; tuyệt đối không token/khóa ký.
+        audit.record(AuditEvent.of(actor.userId(), employee.factoryId(), action,
+                "QR_CREDENTIAL", credentialId, AuditEvent.Result.SUCCESS, reason)
+                .withEmployee(employee.id(), employee.departmentId()));
     }
 
     // ---------- QrIssuer: GET /api/v1/me/qr-token ----------
@@ -89,6 +126,12 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
     public QrTokenResponse issue(ActorContext actor) {
         if (actor == null) {
             throw QrSecurityException.unauthenticated("Cần phiên hợp lệ (Bearer) để lấy QR");
+        }
+        // QC vòng 2: EXECUTIVE/AUDITOR không có employee.self/read — trả 403
+        // sạch thay vì để getEmployee ném ForbiddenException chưa map (500).
+        if (!actor.hasPermission("employee.self") && !actor.hasPermission("employee.read")
+                && !actor.hasPermission("employee.manage") && !actor.hasPermission("system.manage")) {
+            throw QrSecurityException.forbidden("Tài khoản không có quyền lấy QR cá nhân");
         }
         String employeeId = actor.employeeId();
         if (employeeId == null || employeeId.isBlank()) {
@@ -130,7 +173,7 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
                     JwsCompact.signingInput(headerB64, payloadB64), handle.privateKey());
             String token = headerB64 + "." + payloadB64 + "." + JwsCompact.encodeBase64Url(signature);
             return new QrTokenResponse(token, Instant.ofEpochSecond(exp));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new QrSecurityException("INTERNAL_ERROR", 500, true, "Serialize claims QR thất bại");
         }
     }
@@ -149,6 +192,10 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
 
     /** POST /api/v1/employees/{id}/qr-credential → 201; đã ACTIVE trả 409. */
     public QrCredentialView grantCredential(ActorContext actor, String employeeId, String reason) {
+        return inTransaction(() -> grantCredentialInTransaction(actor, employeeId, reason));
+    }
+
+    private QrCredentialView grantCredentialInTransaction(ActorContext actor, String employeeId, String reason) {
         requireManagePermission(actor, "cấp credential QR");
         validateReason(reason);
         String id = requireUuid(employeeId, "employeeId");
@@ -159,11 +206,16 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
         }
         QrCredential created = new QrCredential(newId(), id, QrCredential.State.ACTIVE, clock.instant(), null);
         repository.save(created);
+        auditCredential(actor, employee, "QR_CREDENTIAL_GRANTED", created.id(), reason);
         return created.view();
     }
 
     /** POST /api/v1/employees/{id}/qr-credential/revoke → 200 Credential REVOKED. */
     public QrCredentialView revokeCredential(ActorContext actor, String employeeId, String reason) {
+        return inTransaction(() -> revokeCredentialInTransaction(actor, employeeId, reason));
+    }
+
+    private QrCredentialView revokeCredentialInTransaction(ActorContext actor, String employeeId, String reason) {
         requireManagePermission(actor, "thu hồi credential QR");
         validateReason(reason);
         String id = requireUuid(employeeId, "employeeId");
@@ -175,6 +227,7 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
         QrCredential revoked = new QrCredential(active.id(), id, QrCredential.State.REVOKED, active.createdAt(), now);
         repository.save(revoked);
         appendSubRevocation(id, now);
+        auditCredential(actor, employee, "QR_CREDENTIAL_REVOKED", revoked.id(), reason);
         return revoked.view();
     }
 
@@ -183,10 +236,16 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
      * thu hồi cũ nguyên tử (repository.replaceActive cùng transaction).
      */
     public QrCredentialView reissueCredential(ActorContext actor, String employeeId, String reason) {
+        return inTransaction(() -> reissueCredentialInTransaction(actor, employeeId, reason));
+    }
+
+    private QrCredentialView reissueCredentialInTransaction(ActorContext actor, String employeeId, String reason) {
         requireManagePermission(actor, "cấp lại credential QR");
         validateReason(reason);
         String id = requireUuid(employeeId, "employeeId");
-        EmployeeView employee = requireEmployee(actor, id, false);
+        // Cấp lại tạo credential ACTIVE mới nên chặn nhân viên inactive
+        // như cấp mới (grant); chỉ revoke mới cho phép inactive.
+        EmployeeView employee = requireEmployee(actor, id, true);
         requireScope(actor, employee);
         Instant now = clock.instant();
         QrCredential created = new QrCredential(newId(), id, QrCredential.State.ACTIVE, now, null);
@@ -199,6 +258,7 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
             repository.save(created);
         }
         appendSubRevocation(id, now);
+        auditCredential(actor, employee, "QR_CREDENTIAL_REISSUED", created.id(), reason);
         return created.view();
     }
 
@@ -266,13 +326,24 @@ public final class QrCredentialService implements QrIssuer, QrKeySetQuery, QrRev
         }
     }
 
-    /** Scope: GLOBAL đi qua; còn lại nhân viên phải thuộc nhà máy được gán. */
+    /** Scope: GLOBAL đi qua; FACTORY theo nhà máy, DEPARTMENT theo phòng ban; SELF bị cấm. */
     private void requireScope(ActorContext actor, EmployeeView employee) {
         if (ActorContext.SCOPE_GLOBAL.equals(actor.scope())) {
             return;
         }
-        if (employee == null || !actor.factoryIds().contains(employee.factoryId())) {
-            throw QrSecurityException.scopeMismatch("Nhân viên nằm ngoài phạm vi nhà máy được gán cho bạn");
+        if (employee == null || ActorContext.SCOPE_SELF.equals(actor.scope())) {
+            throw QrSecurityException.notFound("Không tìm thấy nhân viên" + (employee == null ? "" : " " + employee.id()));
+        }
+        if (ActorContext.SCOPE_DEPARTMENT.equals(actor.scope())) {
+            if (employee.departmentId() == null || !actor.departmentIds().contains(employee.departmentId())
+                    || (!actor.factoryIds().isEmpty() && !actor.factoryIds().contains(employee.factoryId()))) {
+                throw QrSecurityException.notFound("Không tìm thấy nhân viên " + employee.id());
+            }
+            return;
+        }
+        if (!ActorContext.SCOPE_FACTORY.equals(actor.scope())
+                || !actor.factoryIds().contains(employee.factoryId())) {
+            throw QrSecurityException.notFound("Không tìm thấy nhân viên " + employee.id());
         }
     }
 

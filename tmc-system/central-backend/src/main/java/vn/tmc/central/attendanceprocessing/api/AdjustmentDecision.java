@@ -14,10 +14,17 @@ public record AdjustmentDecision(
 ) {
     public AdjustmentDecision {
         Objects.requireNonNull(decision, "decision must not be null");
-        if (!"APPROVE".equals(decision) && !"REJECT".equals(decision)) {
-            throw new IllegalArgumentException("decision must be either APPROVE or REJECT, got: " + decision);
-        }
-        Objects.requireNonNull(reason, "reason must not be null");
+        // Chỉ APPROVE/APPROVED hoặc REJECT/REJECTED hợp lệ; giá trị khác là lỗi
+        // validation (HTTP 400), tuyệt đối không âm thầm coi là REJECTED.
+        decision = switch (decision.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "APPROVE", "APPROVED" -> "APPROVE";
+            case "REJECT", "REJECTED" -> "REJECT";
+            default -> throw new IllegalArgumentException(
+                    "decision must be APPROVE/APPROVED or REJECT/REJECTED, got: " + decision);
+        };
+        if (reason == null) throw new IllegalArgumentException("reason bắt buộc khác rỗng.");
+        reason = reason.isBlank() ? "" : vn.tmc.central.validation.DisplayTextValidator
+                .requireSafeReason("reason", reason, 500);
         if (version < 1) {
             throw new IllegalArgumentException("version must be at least 1, got: " + version);
         }

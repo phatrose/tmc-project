@@ -8,10 +8,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.StreamReadFeature;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 import vn.tmc.contracts.JwsCompact;
 import vn.tmc.contracts.JwsHeader;
@@ -189,7 +189,7 @@ public final class JwsVerifier implements QrVerificationPort {
     private static Map<String, Object> parseJson(byte[] bytes) {
         try {
             return JSON.readValue(bytes, new TypeReference<Map<String, Object>>() { });
-        } catch (IOException e) {
+        } catch (RuntimeException e) {
             throw new QrVerificationRejectException(QrRejectReason.INVALID_TOKEN, "JSON không hợp lệ hoặc có duplicate key");
         }
     }

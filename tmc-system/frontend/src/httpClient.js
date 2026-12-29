@@ -25,11 +25,15 @@ export function createHttpClient({ baseUrl = '/api/v1', fetchImpl = globalThis.f
     headers.delete('Authorization');
     headers.set('Accept', 'application/json');
     headers.set('X-Request-Id', requestId);
+    // Mục 8 CSRF: mutation xác thực bằng cookie bắt buộc custom header này.
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) headers.set('X-TMC-CSRF', '1');
     if (idempotencyKey !== undefined) {
       if (!uuid4.test(idempotencyKey)) throw new TypeError('Invalid idempotencyKey');
       headers.set('Idempotency-Key', idempotencyKey);
     }
-    const postWithoutKey = ['/auth/login', '/auth/action-grants', '/scans', '/attendance/sync', '/edge/heartbeat'];
+    const postWithoutKey = ['/auth/login', '/auth/register', '/auth/resend-verification',
+      '/auth/verify-email', '/auth/forgot-password', '/auth/reset-password',
+      '/auth/login-appearance/image', '/auth/action-grants', '/scans', '/attendance/sync', '/edge/heartbeat'];
     if (method.toUpperCase() === 'POST' && !postWithoutKey.includes(path.split('?')[0]) &&
         !uuid4.test(headers.get('Idempotency-Key') || '')) {
       throw new TypeError('Mutation requires a stable UUIDv4 idempotencyKey');

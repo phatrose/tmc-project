@@ -1,0 +1,4 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { isValidGmail, strongEnough, passwordScore } from '../src/lib/authValidation.js';
+test('gmail validation boundaries',()=>{ assert.equal(isValidGmail(' Abc.Def@Gmail.com '),true); assert.equal(isValidGmail(''),false); assert.equal(isValidGmail('   '),false); assert.equal(isValidGmail('a..b@gmail.com'),false); assert.equal(isValidGmail('a@yahoo.com'),false); assert.equal(isValidGmail('x'.repeat(500)+'@gmail.com'),false); });
+test('password policy boundaries',()=>{ assert.equal(strongEnough('MatKhauManh123!'),true); assert.equal(strongEnough('short1!A'),false); assert.equal(strongEnough('alllowercaseonly'),false); assert.equal(strongEnough('MậtKhẩuMạnh123!😀'),true); assert.equal(passwordScore('MatKhauManh123!'),5); });

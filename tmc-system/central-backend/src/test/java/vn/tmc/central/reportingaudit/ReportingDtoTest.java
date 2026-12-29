@@ -16,7 +16,7 @@ class ReportingDtoTest {
         assertThat(mapper().readValue(json,vn.tmc.central.reportingaudit.api.ReportingSources.ActorContext.class)).isEqualTo(actor);
     }
     @Test void responseDtosKeepNullableFieldsAndExactMillisecondsWithoutEnvelope() {
-        var mapper = mapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
+        var mapper = ((tools.jackson.databind.json.JsonMapper) mapper()).rebuild().changeDefaultPropertyInclusion(v -> v.withValueInclusion(JsonInclude.Include.NON_NULL)).build();
         var export = mapper.valueToTree(new ReportExport(id(1), ReportExport.State.QUEUED,
                 ReportExport.Format.CSV, AT, null, null));
         assertThat(export.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
@@ -40,7 +40,7 @@ class ReportingDtoTest {
     }
 
     @Test void auditWireHasV1FieldsAndNullableDeviceIdentity() {
-        var json = mapper().setSerializationInclusion(JsonInclude.Include.NON_NULL).valueToTree(
+        var json = ((tools.jackson.databind.json.JsonMapper) mapper()).rebuild().changeDefaultPropertyInclusion(v -> v.withValueInclusion(JsonInclude.Include.NON_NULL)).build().valueToTree(
                 new AuditEntry(id(1), null, id(3), null, "GATE_EMERGENCY", "COMMAND",
                         id(4).toString(), AuditEntry.Result.DENIED, AT.plusMillis(123), id(5), null));
         assertThat(json.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(

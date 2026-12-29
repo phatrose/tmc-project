@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,6 +42,8 @@ public class InMemoryAttendanceRepository implements
     private final List<SyncConflict> syncConflicts = new CopyOnWriteArrayList<>();
     private final Map<String, Long> lastContiguousSequence = new ConcurrentHashMap<>();
     private final Map<String, Attendance> legacyAttendances = new ConcurrentHashMap<>();
+    /** Mục 6: dấu vết event đã áp dụng vào công ngày (bản JDBC: bảng attendance_event_daily_applications). */
+    private final Set<UUID> dailyAppliedEventIds = ConcurrentHashMap.newKeySet();
 
     // --- AttendanceRepository ---
 
@@ -63,12 +66,27 @@ public class InMemoryAttendanceRepository implements
     }
 
     @Override
-    public void saveEvent(AttendanceEvent event) {
-        if (event == null) return;
-        eventsByUuid.putIfAbsent(event.getEventId(), event);
-        eventsByEdgeAndSeq.putIfAbsent(event.getEdgeId() + ":" + event.getSequenceNo(), event);
-        if (event.getJti() != null) {
-            eventsByJti.putIfAbsent(event.getJti(), event);
+    public boolean saveEvent(AttendanceEvent event) {
+        if (event == null) return false;
+        boolean inserted = eventsByUuid.putIfAbsent(event.getEventId(), event) == null;
+        if (inserted) {
+            eventsByEdgeAndSeq.putIfAbsent(event.getEdgeId() + ":" + event.getSequenceNo(), event);
+            if (event.getJti() != null) {
+                eventsByJti.putIfAbsent(event.getJti(), event);
+            }
+        }
+        return inserted;
+    }
+
+    @Override
+    public boolean isDailyApplied(UUID eventId) {
+        return eventId != null && dailyAppliedEventIds.contains(eventId);
+    }
+
+    @Override
+    public void markDailyApplied(AttendanceEvent event, LocalDate workDate) {
+        if (event != null && event.getEventId() != null) {
+            dailyAppliedEventIds.add(event.getEventId());
         }
     }
 
@@ -104,8 +122,19 @@ public class InMemoryAttendanceRepository implements
     public Optional<AttendanceEvent> findLastByEmployeeId(UUID employeeId) {
         if (employeeId == null) return Optional.empty();
         return eventsByUuid.values().stream()
-                .filter(e -> employeeId.equals(e.getEmployeeId()))
-                .max(Comparator.comparing(AttendanceEvent::getObservedAt));
+                .filter(e -> employeeId.equals(e.getEmployeeId()) && e.getDirection() != null)
+                .max(Comparator.comparing(AttendanceEvent::getObservedAt)
+                        .thenComparing(AttendanceEvent::getReceivedAt)
+                        .thenComparing(AttendanceEvent::getEventId));
+    }
+
+    @Override
+    public long nextSequenceNo(UUID edgeId) {
+        if (edgeId == null) return 1L;
+        return eventsByUuid.values().stream()
+                .filter(e -> edgeId.equals(e.getEdgeId()))
+                .mapToLong(AttendanceEvent::getSequenceNo)
+                .max().orElse(0L) + 1L;
     }
 
     @Override
@@ -157,10 +186,23 @@ public class InMemoryAttendanceRepository implements
     }
 
     @Override
-    public void save(DailyAttendanceRecord record) {
-        if (record == null) return;
+    public boolean save(DailyAttendanceRecord record) {
+        if (record == null) return false;
         String key = record.getEmployeeId() + "_" + record.getWorkDate();
-        dailyRecords.put(key, record);
+        // Kiểm tra version lạc quan như bản JDBC: bản ghi khác object mà
+        // version không phải version hiện tại + 1 là bản cũ (lost-update).
+        // Cùng một object (find trả về chính object đã lưu) thì đã mutate tại
+        // chỗ nên luôn chấp nhận.
+        boolean[] accepted = {true};
+        dailyRecords.compute(key, (k, existing) -> {
+            if (existing == null || existing == record
+                    || record.getVersion() == existing.getVersion() + 1) {
+                return record;
+            }
+            accepted[0] = false;
+            return existing;
+        });
+        return accepted[0];
     }
 
     // --- AttendanceAdjustmentRepository ---
@@ -195,10 +237,18 @@ public class InMemoryAttendanceRepository implements
     }
 
     @Override
-    public void save(AttendanceAdjustment adjustment) {
-        if (adjustment != null && adjustment.getId() != null) {
-            adjustments.put(adjustment.getId(), adjustment);
-        }
+    public boolean save(AttendanceAdjustment adjustment) {
+        if (adjustment == null || adjustment.getId() == null) return false;
+        boolean[] accepted = {true};
+        adjustments.compute(adjustment.getId(), (k, existing) -> {
+            if (existing == null || existing == adjustment
+                    || adjustment.getVersion() == existing.getVersion() + 1) {
+                return adjustment;
+            }
+            accepted[0] = false;
+            return existing;
+        });
+        return accepted[0];
     }
 
     @Override
@@ -220,7 +270,9 @@ public class InMemoryAttendanceRepository implements
 
     @Override
     public void recordConflict(SyncConflict conflict) {
-        if (conflict != null) {
+        // Cùng id thì bỏ qua, khớp ON CONFLICT (id) DO NOTHING của bản JDBC:
+        // retry không tạo bản ghi xung đột trùng.
+        if (conflict != null && syncConflicts.stream().noneMatch(c -> c.getId().equals(conflict.getId()))) {
             syncConflicts.add(conflict);
         }
     }

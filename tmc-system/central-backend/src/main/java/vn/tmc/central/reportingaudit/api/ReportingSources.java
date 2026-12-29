@@ -28,13 +28,20 @@ public final class ReportingSources {
             factoryIds=List.copyOf(factoryIds);departmentIds=List.copyOf(departmentIds);
         }
     }
-    public record Page<T>(List<T> items, int page, int size, long totalElements) {
+    public record Page<T>(List<T> items, int page, int size, long totalElements, long totalPages) {
         public Page { items=List.copyOf(items); }
+        public Page(List<T> items, int page, int size, long totalElements) {
+            this(items, page, size, totalElements, vn.tmc.contracts.Pagination.totalPages(totalElements, size));
+        }
     }
     public record AttendanceFilter(UUID factoryId, UUID employeeId, LocalDate from, LocalDate to, int page, int size) {
         public AttendanceFilter {
-            if(from==null||to==null||!from.isBefore(to)||java.time.temporal.ChronoUnit.DAYS.between(from,to)>366
-                    ||page<0||size<1||size>100)throw new IllegalArgumentException("Bộ lọc công không hợp lệ");
+            if(from==null)throw new IllegalArgumentException("from: bắt buộc có dạng YYYY-MM-DD.");
+            if(to==null)throw new IllegalArgumentException("to: bắt buộc có dạng YYYY-MM-DD.");
+            if(!from.isBefore(to))throw new IllegalArgumentException("from: phải nhỏ hơn to.");
+            if(java.time.temporal.ChronoUnit.DAYS.between(from,to)>366)
+                throw new IllegalArgumentException("from/to: khoảng tra cứu không được vượt quá 366 ngày.");
+            vn.tmc.contracts.Pagination.validate(page,size);
         }
     }
     @JsonInclude(JsonInclude.Include.ALWAYS)

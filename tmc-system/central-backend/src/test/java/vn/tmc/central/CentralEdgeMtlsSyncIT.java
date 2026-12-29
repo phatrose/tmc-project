@@ -1,8 +1,8 @@
 package vn.tmc.central;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.module.SimpleModule;
 import java.io.FileInputStream;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -62,7 +62,16 @@ class CentralEdgeMtlsSyncIT {
     private static final UUID SPOOFED_EDGE_ID = UUID.fromString("99999999-9999-4999-8999-999999999999");
     private static final UUID SPOOFED_FACTORY_ID = UUID.fromString("88888888-8888-4888-8888-888888888888");
 
-    private static final ObjectMapper JSON = new ObjectMapper().registerModule(new JavaTimeModule());
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
+
+    /**
+     * Mật khẩu preview ngẫu nhiên test-only, sinh MỘT lần cho cả vòng
+     * đời test: DynamicPropertySource supplier được gọi lại mỗi lần
+     * property được resolve, nên nếu sinh UUID trong supplier thì
+     * PreviewSeed và seedQr sẽ nhận hai mật khẩu khác nhau và context
+     * không khởi động được.
+     */
+    private static final String TEST_PREVIEW_PASSWORD = "TmcIt-" + UUID.randomUUID();
 
     private static Path certDir;
     private static int mtlsPort;
@@ -72,6 +81,9 @@ class CentralEdgeMtlsSyncIT {
 
     @org.springframework.boot.test.web.server.LocalServerPort
     private int httpPort;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) throws Exception {
@@ -113,10 +125,22 @@ class CentralEdgeMtlsSyncIT {
         registry.add("tmc.mtls.truststore-password", () -> "changeit");
         registry.add("tmc.mtls.provisioned-edges", () -> PROVISIONED_EDGE_ID + "=" + PROVISIONED_FACTORY_ID);
         registry.add("TMC_QR_KEYSTORE_PATH", () -> certDir.resolve("qr-keys.json").toString());
+        // AGY Round 4 (1): CI sạch — profile integration-preview cần
+        // TMC_PREVIEW_PASSWORD cho PreviewSeed/seedQr, nhưng IT không được
+        // phụ thuộc env cục bộ của máy dev. Cấp mật khẩu ngẫu nhiên
+        // test-only qua DynamicPropertySource (không phải secret thật,
+        // không dùng ngoài vòng đời test này).
+        registry.add("TMC_PREVIEW_PASSWORD", () -> TEST_PREVIEW_PASSWORD);
     }
 
     @Test
     void centralDirectMtlsAuthenticatesSanUriIgnoresSpoofedHeadersAndSyncsEvents() throws Exception {
+        // Master data thật cho edge đã provision: FK fk_used_qr_gate (V021)
+        // yêu cầu gate tồn tại trong admin_gates khi đặt chỗ jti lúc sync.
+        jdbc.update("INSERT INTO admin_factories (id, name, zone_id, status) VALUES (?, 'MTLS IT Factory', 'Asia/Ho_Chi_Minh', 'ACTIVE') ON CONFLICT (id) DO NOTHING",
+                PROVISIONED_FACTORY_ID.toString());
+        jdbc.update("INSERT INTO admin_gates (id, factory_id, edge_id, name, direction, status) VALUES (?, ?, ?, 'MTLS IT Gate', 'IN', 'ACTIVE') ON CONFLICT (id) DO NOTHING",
+                GATE_ID.toString(), PROVISIONED_FACTORY_ID.toString(), PROVISIONED_EDGE_ID.toString());
         String base = "https://127.0.0.1:" + mtlsPort;
 
         HttpClient validEdgeClient = HttpClient.newBuilder()
@@ -176,6 +200,10 @@ class CentralEdgeMtlsSyncIT {
         JsonNode syncJson = JSON.readTree(syncRes.body());
         assertEquals("ACCEPTED", syncJson.get("acks").get(0).get("status").asText(), syncRes.body());
         assertEquals(1L, syncJson.get("lastContiguousSequenceNo").asLong(), syncRes.body());
+        // Đặt chỗ jti đã bind event đã lưu + gate master (FK V021 vẫn ép).
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM used_qr_tokens WHERE gate_id = ? AND event_id IS NOT NULL",
+                Integer.class, GATE_ID.toString()));
 
         // 4. Event mạo danh edgeId khác từ Edge đã xác thực -> bị từ chối 403 DEVICE_BINDING_MISMATCH
         String spoofedBatchJson = buildSyncBatchJson(UUID.randomUUID(),
@@ -284,3 +312,4 @@ class CentralEdgeMtlsSyncIT {
         return ctx;
     }
 }
+

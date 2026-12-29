@@ -1,7 +1,7 @@
 package vn.tmc.central;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -72,6 +72,8 @@ class ContractSecurityAndScopeTest {
         Clock fixed = Clock.fixed(Instant.parse("2026-11-28T02:00:00Z"), ZoneOffset.UTC);
         Es256ActionGrantIssuer issuer = new Es256ActionGrantIssuer("grant-k1", fixed, JSON);
         AuthenticationService auth = new AuthenticationService(repo, encoder, issuer);
+        auth.setGateEdgeMasterDataPort((g, e) -> new GateEdgeMasterDataPort.GateEdgeCheck(
+                true, factoryId, "ACTIVE", edgeId.equalsIgnoreCase(e), true));
         Session session = auth.authenticate(new Authentication.LoginRequest("guard2", "StrongPass123!"));
 
         // Short reason rejected (GRANT-08)
@@ -175,6 +177,12 @@ class ContractSecurityAndScopeTest {
         assertThrows(SecurityException.class, () -> adjService.decideAdjustment(
                 hrFactory1, created.id(), new vn.tmc.central.attendanceprocessing.api.AdjustmentDecision("APPROVE", "Duyet", 1)));
 
+        // Duyệt yêu cầu phải có daily record để áp dụng (không APPROVED giả).
+        var daily = new vn.tmc.central.attendanceprocessing.internal.model.DailyAttendanceRecord(
+                "DAY-" + empInFactory2 + "-2026-11-20", empInFactory2, factory2,
+                java.time.LocalDate.of(2026, 11, 20), null, "SHIFT_2");
+        daily.setFirstIn(Instant.parse("2026-11-20T07:00:00Z"));
+        repo.save(daily);
         ActorContext hrFactory2 = new ActorContext(UUID.randomUUID().toString(), null,
                 List.of(Role.HR), List.of("attendance.approve"), List.of(factory2.toString()), List.of(), ActorContext.SCOPE_FACTORY);
         var approved = adjService.decideAdjustment(
@@ -271,8 +279,8 @@ class ContractSecurityAndScopeTest {
         var gatePort = mock(vn.tmc.central.systemadmin.api.GateManagement.class);
         var auth = mock(Authentication.class);
 
-        when(adminPort.updateConfiguration("dup.window", "30"))
-                .thenReturn(new vn.tmc.central.systemadmin.api.SystemConfigurationView("dup.window", "30"));
+        when(adminPort.updateConfiguration("attendance.duplicate-scan-window-seconds", "30"))
+                .thenReturn(new vn.tmc.central.systemadmin.api.SystemConfigurationView("attendance.duplicate-scan-window-seconds", "30"));
         when(adminPort.getRetentionPolicy())
                 .thenReturn(new vn.tmc.central.systemadmin.api.RetentionPolicyView(2, 5, 12, "BR-11"));
 
@@ -287,7 +295,7 @@ class ContractSecurityAndScopeTest {
         try {
             // FE-ADMIN-05: version=1 khớp -> 200 + X-Resource-Version: 2
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                            .put("/api/v1/system/config/dup.window")
+                            .put("/api/v1/system/config/attendance.duplicate-scan-window-seconds")
                             .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                             .content("{\"value\":\"30\",\"version\":1}"))
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
@@ -295,7 +303,7 @@ class ContractSecurityAndScopeTest {
 
             // FE-ADMIN-05: gửi lại version=1 cũ -> 409 VERSION_CONFLICT
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                            .put("/api/v1/system/config/dup.window")
+                            .put("/api/v1/system/config/attendance.duplicate-scan-window-seconds")
                             .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                             .content("{\"value\":\"30\",\"version\":1}"))
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict())
@@ -351,7 +359,7 @@ class ContractSecurityAndScopeTest {
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden())
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("REAUTH_REQUIRED"));
 
-            // FE-ADMIN-08: đã re-auth -> 202 Job DTO (QUEUED) và GET /operations/jobs/{id} trả đúng job; RESTORE thiếu backupId bị chặn
+            // Mục 8: ARCHIVE chưa có worker thật -> 501 NOT_IMPLEMENTED trung thực, không giả QUEUED; RESTORE thiếu backupId bị chặn
             when(auth.isSessionReauthenticated("Bearer tokA")).thenReturn(true);
             assertThrows(Exception.class, () -> mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                             .post("/api/v1/operations/jobs")
@@ -359,18 +367,13 @@ class ContractSecurityAndScopeTest {
                             .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                             .content("{\"type\":\"RESTORE\",\"reason\":\"Khoi phuc khong co backupId\"}")));
 
-            String jobJson = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                             .post("/api/v1/operations/jobs")
                             .header("Authorization", "Bearer tokA")
                             .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                             .content("{\"type\":\"ARCHIVE\",\"reason\":\"Luu tru dinh ky du lieu cu\"}"))
-                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isAccepted())
-                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.state").value("QUEUED"))
-                    .andReturn().getResponse().getContentAsString();
-            String jobId = JSON.readTree(jobJson).get("id").asText();
-            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/operations/jobs/" + jobId))
-                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.id").value(jobId));
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotImplemented())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("NOT_IMPLEMENTED"));
 
             // FE-ADMIN-07: POST /privacy/requests → 201 SUBMITTED, PUT /privacy/requests/{id}/decision kiểm tra version (409)
             String dsrJson = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
@@ -433,11 +436,15 @@ class ContractSecurityAndScopeTest {
         Es256ActionGrantIssuer issuer = new Es256ActionGrantIssuer("grant-k1", Clock.systemUTC(), JSON);
         AuthenticationService auth = new AuthenticationService(accRepo, encoder, issuer);
         Session session = auth.authenticate(new Authentication.LoginRequest("guard.iso", "StrongPass123!"));
+        auth.setGateEdgeMasterDataPort((g, e) -> new GateEdgeMasterDataPort.GateEdgeCheck(
+                true, session.actor().factoryIds().get(0), "ACTIVE", true, true));
 
         assertNotEquals(3, session.accessToken().split("\\.").length, "Access token phải là opaque, không phải JWS");
+        // Sơ tán không còn dùng grant/mật khẩu (nút SƠ TÁN); grant chỉ còn
+        // MANUAL nên kiểm tra cô lập token bằng grant MANUAL.
         ActionGrantResponse grant = auth.issueActionGrant(session.actor(), new Authentication.ActionGrantRequest(
-                "StrongPass123!", "EMERGENCY", UUID.randomUUID().toString(), UUID.randomUUID().toString(),
-                null, "Kiem tra co lap token khan cap tai cong"));
+                "StrongPass123!", "MANUAL", UUID.randomUUID().toString(), UUID.randomUUID().toString(),
+                UUID.randomUUID().toString(), "Kiem tra co lap token mo thu cong tai cong"));
         assertThrows(vn.tmc.central.usermgmt.internal.service.InvalidCredentialsException.class,
                 () -> auth.getActorContext("Bearer " + grant.grant()));
     }

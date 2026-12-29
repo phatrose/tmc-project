@@ -74,10 +74,10 @@ class AdministrationServiceTest {
     @Test
     @DisplayName("getFactoryZoneId: trả về đúng Timezone của nhà máy phục vụ chốt kỳ công lúc 06:30 ngày 01 (DECISIONS.md §1)")
     void testGetFactoryZoneId() {
-        ZoneId bdZone = adminService.getFactoryZoneId("FACTORY-BD");
+        ZoneId bdZone = adminService.getFactoryZoneId("00000000-0000-4000-8000-000000000023");
         assertEquals(ZoneId.of("Asia/Ho_Chi_Minh"), bdZone);
 
-        ZoneId laZone = adminService.getFactoryZoneId("FACTORY-LA");
+        ZoneId laZone = adminService.getFactoryZoneId("00000000-0000-4000-8000-000000000024");
         assertEquals(ZoneId.of("Asia/Ho_Chi_Minh"), laZone);
     }
 
@@ -93,8 +93,8 @@ class AdministrationServiceTest {
     void testRegisterShift_OvernightDetection() {
         // Ca đêm 22:00 -> 06:00
         ShiftView overnightShift = adminService.registerShift(
-            "SHIFT-BD-NIGHT-TEST",
-            "FACTORY-BD",
+            "00000000-0000-4000-8000-000000000037",
+            "00000000-0000-4000-8000-000000000023",
             "Ca Đêm Test",
             LocalTime.of(22, 0),
             LocalTime.of(6, 0),
@@ -107,8 +107,8 @@ class AdministrationServiceTest {
 
         // Ca ngày 08:00 -> 17:00
         ShiftView dayShift = adminService.registerShift(
-            "SHIFT-BD-DAY-TEST",
-            "FACTORY-BD",
+            "00000000-0000-4000-8000-000000000038",
+            "00000000-0000-4000-8000-000000000023",
             "Ca Ngày Test",
             LocalTime.of(8, 0),
             LocalTime.of(17, 0),
@@ -121,7 +121,7 @@ class AdministrationServiceTest {
     @Test
     @DisplayName("findHolidays: lọc ngày nghỉ lễ theo năm và nhà máy")
     void testFindHolidays() {
-        List<HolidayView> holidays = adminService.findHolidays("FACTORY-BD", LocalDate.now().getYear());
+        List<HolidayView> holidays = adminService.findHolidays("00000000-0000-4000-8000-000000000023", LocalDate.now().getYear());
         assertFalse(holidays.isEmpty());
         assertTrue(holidays.stream().anyMatch(h -> h.name().contains("Quốc khánh")));
     }
@@ -133,11 +133,33 @@ class AdministrationServiceTest {
         assertNotNull(health);
         assertTrue(health.edgeNodesTotal() > 0);
         assertTrue(health.gatesTotal() > 0);
-        assertEquals("HEALTHY", health.status());
+        // Seed master data chưa có heartbeat thật: không ONLINE giả.
+        assertEquals(0, health.edgeNodesOnline());
+        assertEquals(0, health.gatesOnline());
+        assertNull(health.syncQueuePendingCount());
+        assertEquals("CRITICAL", health.status());
     }
 
     @Test
-    @DisplayName("getRetentionPolicy: trả về chính sách 2 năm trực tuyến, 5 năm kho lạnh, 36 tháng ẩn danh (BR-11)")
+    @DisplayName("Round 3 (3): device status theo heartbeat 90s - tươi ONLINE, null/cũ OFFLINE bất kể status cũ, MAINTENANCE giữ nguyên")
+    void effectiveStatusFromHeartbeat() {
+        java.time.Instant now = java.time.Instant.parse("2026-12-29T02:00:00Z");
+        // Heartbeat tươi trong 90 giây (kể cả đúng biên 90 giây) là ONLINE.
+        assertEquals("ONLINE", AdministrationService.effectiveStatus("ONLINE", now.minusSeconds(30), now));
+        assertEquals("ONLINE", AdministrationService.effectiveStatus("OFFLINE", now.minusSeconds(90), now));
+        // Chưa từng heartbeat hoặc cũ hơn 90 giây là OFFLINE, kể cả cột
+        // status cũ còn ghi ONLINE.
+        assertEquals("OFFLINE", AdministrationService.effectiveStatus("ONLINE", null, now));
+        assertEquals("OFFLINE", AdministrationService.effectiveStatus("ONLINE", now.minusSeconds(91), now));
+        assertEquals("OFFLINE", AdministrationService.effectiveStatus("ONLINE", now.minusSeconds(86400), now));
+        // MAINTENANCE giữ nguyên bất kể heartbeat tươi, cũ hay chưa có.
+        assertEquals("MAINTENANCE", AdministrationService.effectiveStatus("MAINTENANCE", now.minusSeconds(10), now));
+        assertEquals("MAINTENANCE", AdministrationService.effectiveStatus("MAINTENANCE", now.minusSeconds(86400), now));
+        assertEquals("MAINTENANCE", AdministrationService.effectiveStatus("MAINTENANCE", null, now));
+    }
+
+    @Test
+    @DisplayName("getRetentionPolicy: trả về chính sách 2 năm trực tuyến, 5 năm kho lạnh, 36 tháng ẩn danh (BR-11)") 
     void testGetRetentionPolicy() {
         RetentionPolicyView policy = adminService.getRetentionPolicy();
         assertNotNull(policy);

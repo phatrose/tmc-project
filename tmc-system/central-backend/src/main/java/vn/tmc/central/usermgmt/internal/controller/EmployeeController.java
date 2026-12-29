@@ -1,5 +1,7 @@
 package vn.tmc.central.usermgmt.internal.controller;
 
+import vn.tmc.central.platform.CookieSecurity;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -13,8 +15,8 @@ import vn.tmc.central.usermgmt.api.Authentication.ReauthRequest;
 import vn.tmc.central.usermgmt.api.Authentication.ReauthResponse;
 import vn.tmc.central.usermgmt.api.EmployeeManagement.*;
 import vn.tmc.central.usermgmt.internal.service.AccountLockedException;
-import vn.tmc.central.usermgmt.internal.service.EmployeeNotFoundException;
-import vn.tmc.central.usermgmt.internal.service.ForbiddenException;
+import vn.tmc.central.usermgmt.api.EmployeeNotFoundException;
+import vn.tmc.central.usermgmt.api.ForbiddenException;
 import vn.tmc.central.usermgmt.internal.service.InvalidCredentialsException;
 import vn.tmc.central.usermgmt.internal.service.VersionConflictException;
 import vn.tmc.contracts.ApiError;
@@ -50,6 +52,22 @@ public class EmployeeController {
         IdempotencyConflictException(String message) { super(message); }
     }
 
+    @org.springframework.beans.factory.annotation.Value("${TMC_COOKIE_SECURE:auto}")
+    private String cookieSecureMode = "auto";
+
+    private org.springframework.core.env.Environment environment;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEnvironment(org.springframework.core.env.Environment environment) {
+        this.environment = environment;
+    }
+
+    private boolean cookieSecure(HttpServletRequest req) {
+        boolean production = environment != null
+                && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("production"));
+        return CookieSecurity.secure(req, cookieSecureMode, production);
+    }
+
     private final EmployeeManagement employeeManagement;
     private final Authentication authentication;
     private final vn.tmc.central.usermgmt.internal.service.UserMgmtIdempotencyService idempotencyService;
@@ -81,7 +99,7 @@ public class EmployeeController {
                 .from("tmc_session", session.accessToken())
                 .httpOnly(true)
                 .sameSite("Strict")
-                .secure(httpReq != null && httpReq.isSecure())
+                .secure(cookieSecure(httpReq))
                 .path("/api/v1")
                 .maxAge(900)
                 .build();
@@ -105,7 +123,7 @@ public class EmployeeController {
                 .from("tmc_session", "")
                 .httpOnly(true)
                 .sameSite("Strict")
-                .secure(httpReq != null && httpReq.isSecure())
+                .secure(cookieSecure(httpReq))
                 .path("/api/v1")
                 .maxAge(0)
                 .build();
@@ -188,7 +206,7 @@ public class EmployeeController {
 
     // ─────────────────────────── 3. Access Policy Endpoints (§4) ──────────────
 
-    @GetMapping("/employees/{id}/access-policy")
+    @GetMapping({"/employees/{id}/access-policy", "/admin/employees/{id}/access-policy"})
     public ResponseEntity<EmployeePolicy> getAccessPolicy(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @PathVariable("id") String id) {
@@ -197,7 +215,7 @@ public class EmployeeController {
         return ResponseEntity.ok(policy);
     }
 
-    @PutMapping("/employees/{id}/access-policy")
+    @PutMapping({"/employees/{id}/access-policy", "/admin/employees/{id}/access-policy"})
     public ResponseEntity<EmployeePolicy> updateAccessPolicy(
             @RequestHeader(value = "Authorization", required = false) String authHeader,
             @PathVariable("id") String id,
@@ -205,6 +223,25 @@ public class EmployeeController {
         ActorContext actor = authentication.getActorContext(authHeader);
         EmployeePolicy policy = employeeManagement.updateAccessPolicy(actor, id, cmd);
         return ResponseEntity.ok(policy);
+    }
+
+    /**
+     * Xóa toàn bộ gán ca/cổng của nhân viên (CRUD tối thiểu còn thiếu).
+     * version tùy chọn: không gửi thì lấy version hiện tại; gửi sai thì 409
+     * như PUT. Đi qua updateAccessPolicy nên vẫn kiểm quyền access-policy.manage,
+     * scope và ghi audit ACCESS_POLICY_UPDATED với assignments=0.
+     */
+    @DeleteMapping({"/employees/{id}/access-policy", "/admin/employees/{id}/access-policy"})
+    public ResponseEntity<EmployeePolicy> clearAccessPolicy(
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @PathVariable("id") String id,
+            @RequestParam(value = "version", required = false) Integer version) {
+        ActorContext actor = authentication.getActorContext(authHeader);
+        int current = version != null ? version
+                : employeeManagement.getAccessPolicy(actor, id).version();
+        EmployeePolicy cleared = employeeManagement.updateAccessPolicy(
+                actor, id, new UpdatePolicyCommand(List.of(), current));
+        return ResponseEntity.ok(cleared);
     }
 
     // ─────────────────────────── 4. Department Endpoints (§4) ─────────────────
@@ -303,7 +340,7 @@ public class EmployeeController {
                     actor.userId(), scopePath, idempotencyKey, canonicalPayload, status.value(), responseType, action::get);
             return ResponseEntity.status(status).body(body);
         } catch (vn.tmc.central.usermgmt.internal.service.UserMgmtIdempotencyService.ConflictException ex) {
-            throw new IdempotencyConflictException(ex.getMessage());
+            throw new IdempotencyConflictException("idempotency conflict");
         }
     }
 
@@ -320,37 +357,55 @@ public class EmployeeController {
 
     @ExceptionHandler(VersionConflictException.class)
     public ResponseEntity<ApiError> handleVersionConflict(VersionConflictException ex, HttpServletRequest req, HttpServletResponse res) {
-        return errorResponse(req, res, HttpStatus.CONFLICT, "VERSION_CONFLICT", ex.getMessage());
+        return errorResponse(req, res, HttpStatus.CONFLICT, "VERSION_CONFLICT", "Phiên bản tài nguyên đã thay đổi, vui lòng tải lại.");
     }
 
     @ExceptionHandler(IdempotencyConflictException.class)
     public ResponseEntity<ApiError> handleIdempotencyConflict(IdempotencyConflictException ex, HttpServletRequest req, HttpServletResponse res) {
-        return errorResponse(req, res, HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", ex.getMessage());
+        return errorResponse(req, res, HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", "Khóa idempotency đã dùng cho nội dung khác.");
     }
 
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<ApiError> handleForbidden(ForbiddenException ex, HttpServletRequest req, HttpServletResponse res) {
-        return errorResponse(req, res, HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage());
+        return errorResponse(req, res, HttpStatus.FORBIDDEN, "FORBIDDEN", "Không có quyền thực hiện thao tác này.");
     }
 
     @ExceptionHandler(EmployeeNotFoundException.class)
     public ResponseEntity<ApiError> handleNotFound(EmployeeNotFoundException ex, HttpServletRequest req, HttpServletResponse res) {
-        return errorResponse(req, res, HttpStatus.NOT_FOUND, "NOT_FOUND", ex.getMessage());
+        return errorResponse(req, res, HttpStatus.NOT_FOUND, "NOT_FOUND", "Không tìm thấy tài nguyên.");
     }
 
     @ExceptionHandler(AccountLockedException.class)
     public ResponseEntity<ApiError> handleLocked(AccountLockedException ex, HttpServletRequest req, HttpServletResponse res) {
-        return errorResponse(req, res, HttpStatus.UNAUTHORIZED, "ACCOUNT_LOCKED", ex.getMessage());
+        return errorResponse(req, res, HttpStatus.UNAUTHORIZED, "ACCOUNT_LOCKED", "Tài khoản đang bị khóa tạm thời.");
+    }
+
+    @ExceptionHandler(vn.tmc.central.usermgmt.internal.service.PublicAuthExceptions.EmailNotVerifiedException.class)
+    public ResponseEntity<ApiError> handleEmailNotVerified(RuntimeException ex, HttpServletRequest req, HttpServletResponse res) {
+        return errorResponse(req, res, HttpStatus.FORBIDDEN, "EMAIL_NOT_VERIFIED", ex.getMessage());
     }
 
     @ExceptionHandler(InvalidCredentialsException.class)
     public ResponseEntity<ApiError> handleInvalidCredentials(InvalidCredentialsException ex, HttpServletRequest req, HttpServletResponse res) {
-        return errorResponse(req, res, HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", ex.getMessage());
+        return errorResponse(req, res, HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Thông tin đăng nhập không hợp lệ.");
+    }
+
+    @ExceptionHandler(vn.tmc.central.usermgmt.internal.service.TooManyAuthAttemptsException.class)
+    public ResponseEntity<ApiError> handleTooManyAuthAttempts(
+            vn.tmc.central.usermgmt.internal.service.TooManyAuthAttemptsException ex,
+            HttpServletRequest req, HttpServletResponse res) {
+        String requestId = resolveRequestId(req, res);
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("X-Request-Id", requestId)
+                .header("Cache-Control", "no-store")
+                .header(org.springframework.http.HttpHeaders.RETRY_AFTER,
+                        String.valueOf(ex.retryAfterSeconds()))
+                .body(new ApiError("TOO_MANY_ATTEMPTS", "Quá nhiều lần thử, vui lòng đợi rồi thử lại.", requestId, true));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleBadRequest(IllegalArgumentException ex, HttpServletRequest req, HttpServletResponse res) {
-        return errorResponse(req, res, HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", ex.getMessage());
+        return errorResponse(req, res, HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", safeValidationMessage(ex));
     }
 
     @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
@@ -361,6 +416,23 @@ public class EmployeeController {
                 .findFirst()
                 .orElse("Dữ liệu đầu vào không hợp lệ.");
         return errorResponse(req, res, HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", msg);
+    }
+
+    /**
+     * Mục 8: chỉ cho qua thông điệp validation ngắn, không chứa dấu vết nội bộ
+     * (SQL, đường dẫn, stack, secret). Còn lại dùng thông điệp chung.
+     */
+    public static String safeValidationMessage(RuntimeException ex) {
+        String m = ex == null ? null : ex.getMessage();
+        if (m == null || m.isBlank() || m.length() > 200 || m.contains("\n") || m.contains("\r")) {
+            return "Dữ liệu yêu cầu không hợp lệ.";
+        }
+        String lower = m.toLowerCase(java.util.Locale.ROOT);
+        for (String bad : new String[]{"select ", "insert ", "update ", "delete ", "jdbc", "sql",
+                "exception", "stack", "/var/", "c:\\", "password", "passwd", "secret", "token=", "bearer "}) {
+            if (lower.contains(bad)) return "Dữ liệu yêu cầu không hợp lệ.";
+        }
+        return m;
     }
 
     private static ResponseEntity<ApiError> errorResponse(HttpServletRequest req, HttpServletResponse res,

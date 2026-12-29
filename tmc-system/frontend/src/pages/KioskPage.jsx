@@ -3,6 +3,8 @@ import jsQR from 'jsqr';
 import { request } from '../api.js';
 import { describeError, describeScanResult, newScanId } from '../lib/gateStation.js';
 import '../styles/gate-station.css';
+import { Button } from '../components/ui/button.jsx';
+import { Badge } from '../components/ui/badge.jsx';
 
 /**
  * PHỤ TRÁCH: Task 2. Màn hình Kiosk quét tự động tại cổng (FR-GS-03; UC-02/03; CONTRACT-V1.md §5).
@@ -56,6 +58,7 @@ export default function KioskPage() {
   const phaseRef = useRef('idle');
 
   useEffect(() => { phaseRef.current = phase; }, [phase]);
+
 
   useEffect(() => {
     if (phase !== 'result' && phase !== 'error') return undefined;
@@ -148,20 +151,16 @@ export default function KioskPage() {
     video.srcObject = streamRef.current;
     video.play().catch(() => {});
 
-    const hasNativeDetector = typeof window.BarcodeDetector === 'function';
-    const detector = hasNativeDetector ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
-    const canvas = hasNativeDetector ? null : document.createElement('canvas');
-    const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+    // Rule cố định (Emily, 2026-12-27): camera luôn lật ngang, giải mã luôn lật theo bằng canvas.
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     setCameraNotice(null);
 
     const interval = setInterval(async () => {
       if (!videoRef.current || videoRef.current.readyState < 2 || phaseRef.current === 'sending') return;
       try {
         let raw = '';
-        if (detector) {
-          const codes = await detector.detect(videoRef.current);
-          raw = codes?.[0]?.rawValue?.trim() || '';
-        } else if (canvas && ctx) {
+        if (canvas && ctx) {
           const vw = videoRef.current.videoWidth;
           const vh = videoRef.current.videoHeight;
           if (!vw || !vh) return;
@@ -169,7 +168,11 @@ export default function KioskPage() {
             canvas.width = vw;
             canvas.height = vh;
           }
+          ctx.save();
+          ctx.translate(vw, 0);
+          ctx.scale(-1, 1);
           ctx.drawImage(videoRef.current, 0, 0, vw, vh);
+          ctx.restore();
           const imageData = ctx.getImageData(0, 0, vw, vh);
           const decoded = jsQR(imageData.data, vw, vh, { inversionAttempts: 'attemptBoth' });
           raw = decoded?.data?.trim() || '';
@@ -202,13 +205,13 @@ export default function KioskPage() {
           <h1 id="kiosk-title">Quét tại cổng</h1>
           <p>Đưa mã QR động vào khung ngắm camera để xác minh và ghi nhận lượt vào/ra.</p>
         </div>
-        <span className={`tmc-badge ${cameraBadge.cls}`}>{cameraBadge.text}</span>
+        <Badge variant={cameraState === 'ready' ? 'signal' : cameraState === 'starting' ? 'warning' : 'destructive'} className={`tmc-badge ${cameraBadge.cls}`}>{cameraBadge.text}</Badge>
       </div>
 
       <div className="gs-panel" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
         {cameraState === 'ready' ? (
           <div className="gs-camera-stage">
-            <video ref={videoRef} playsInline muted />
+            <video ref={videoRef} playsInline muted style={{ transform: 'scaleX(-1)' }} />
             <div className="gs-camera-reticle" />
           </div>
         ) : cameraState === 'starting' ? (
@@ -219,9 +222,9 @@ export default function KioskPage() {
           <div className="notice error" role="alert" style={{ width: '100%', margin: 0 }}>
             <strong>{cameraNotice?.title || 'Camera chưa sẵn sàng'}</strong>
             <p>{cameraNotice?.detail}</p>
-            <button type="button" className="tmc-btn-primary" onClick={startCamera} style={{ marginTop: 12 }}>
+            <Button type="button" className="tmc-btn-primary" onClick={startCamera} style={{ marginTop: 12 }}>
               Thử bật lại camera
-            </button>
+            </Button>
           </div>
         )}
         {cameraState === 'ready' && cameraNotice && (
@@ -242,7 +245,7 @@ export default function KioskPage() {
         )}
         {(phase === 'result' || phase === 'error') && view && (
           <>
-            <h2>{view.title}{view.offline && <span className="gs-badge gs-badge--offline">Offline</span>}</h2>
+            <h2>{view.title}{view.offline && <Badge variant="warning" className="gs-badge gs-badge--offline">Offline</Badge>}</h2>
             <p>{view.detail}</p>
             {phase === 'result' && elapsedMs !== null && <p className="gs-meta">Thời gian xử lý: {elapsedMs} ms</p>}
           </>

@@ -1,8 +1,8 @@
 package vn.tmc.central.reportingaudit.internal.service;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
 import org.erdtman.jcs.JsonCanonicalizer;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -19,12 +19,16 @@ public final class HrMockService {
     private final ObjectMapper json;private final PayrollPayload codec;private final String credential;private final Supplier<Mode> mode;
     public HrMockService(NamedParameterJdbcTemplate jdbc,PlatformTransactionManager transactions,ObjectMapper json,
             PayrollPayload codec,String credential,Supplier<Mode> mode) {
-        this.jdbc=jdbc;this.transactions=new TransactionTemplate(transactions);this.json=json.copy()
-                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+        this.jdbc=jdbc;this.transactions=new TransactionTemplate(transactions);
+        this.json=((tools.jackson.databind.json.JsonMapper)json).rebuild()
+                .enable(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
                 .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES).enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
-        this.json.coercionConfigFor(com.fasterxml.jackson.databind.type.LogicalType.Integer)
-                .setCoercion(com.fasterxml.jackson.databind.cfg.CoercionInputShape.String,com.fasterxml.jackson.databind.cfg.CoercionAction.Fail);
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .withCoercionConfig(tools.jackson.databind.type.LogicalType.Integer,
+                        cfg -> cfg.setCoercion(tools.jackson.databind.cfg.CoercionInputShape.String,
+                                tools.jackson.databind.cfg.CoercionAction.Fail))
+                .build();
         this.codec=codec;this.credential=credential;this.mode=mode;
     }
     public Mode mode(){return mode.get();}
@@ -36,7 +40,7 @@ public final class HrMockService {
         try {
             request=json.readValue(body,Request.class);var bytes=new JsonCanonicalizer(json.readTree(body).toString()).getEncodedUTF8();
             hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        }catch(java.io.IOException|java.security.NoSuchAlgorithmException invalid){throw new ReportingException("MALFORMED_JSON","Payroll request không hợp lệ",400);}
+        }catch(java.io.IOException|RuntimeException|java.security.NoSuchAlgorithmException invalid){throw new ReportingException("MALFORMED_JSON","Payroll request không hợp lệ",400);}
         if(request.batchId()==null||request.factoryId()==null||request.batchId().version()!=4||request.factoryId().version()!=4
                 ||request.batchId().variant()!=2||request.factoryId().variant()!=2
                 ||!request.batchId().toString().equals(idempotencyKey)||request.periodVersion()<1)
@@ -61,11 +65,11 @@ public final class HrMockService {
             var stored=jdbc.queryForMap("SELECT body_hash,receipt::text FROM hr_mock_batches WHERE id=:id FOR UPDATE",p);
             if(!hash.equals(stored.get("body_hash")))throw new ReportingException("IDEMPOTENCY_CONFLICT","batchId đã có nội dung khác",409);
             try{return json.readValue(stored.get("receipt").toString(),Receipt.class);}
-            catch(java.io.IOException corrupt){throw new ReportingException("STORAGE_UNAVAILABLE","HR ACK không đọc được",503);}
+            catch(RuntimeException corrupt){throw new ReportingException("STORAGE_UNAVAILABLE","HR ACK không đọc được",503);}
         });
     }
     private String encode(Object value) {
-        try{return json.writeValueAsString(value);}catch(java.io.IOException failure){throw new ReportingException("INTERNAL_ERROR","HR ACK không ghi được",500);}
+        try{return json.writeValueAsString(value);}catch(RuntimeException failure){throw new ReportingException("INTERNAL_ERROR","HR ACK không ghi được",500);}
     }
     private static ReportingException invalid(){return new ReportingException("VALIDATION_ERROR","Payroll metadata, records hoặc checksum không hợp lệ",400);}
 }

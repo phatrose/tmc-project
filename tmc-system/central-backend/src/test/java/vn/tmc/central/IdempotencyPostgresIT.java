@@ -1,7 +1,7 @@
 package vn.tmc.central;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.module.SimpleModule;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
@@ -56,7 +56,7 @@ class IdempotencyPostgresIT {
         Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
         jdbc = new JdbcTemplate(ds);
         txManager = new DataSourceTransactionManager(ds);
-        mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        mapper = tools.jackson.databind.json.JsonMapper.builder().build();
     }
 
     private AttendanceController newIsolatedInstance() {

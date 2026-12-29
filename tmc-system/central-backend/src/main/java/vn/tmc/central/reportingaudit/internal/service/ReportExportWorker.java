@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Set;
 
 public final class ReportExportWorker {
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(ReportExportWorker.class);
     private final ReportingRepository repository;
     private final AttendanceReportService reports;
     private final ReportFileExporter exporter;
@@ -42,10 +44,14 @@ public final class ReportExportWorker {
                             Set.of(job.factoryId()),false,0,100)), job.view().format())
                     : attendance(job);
             repository.complete(job.view().id(), job.leaseId(), file);
+            LOG.info("report_export_event outcome=READY exportId={} kind={} format={}",
+                    job.view().id(), job.kind(), job.view().format());
         } catch (RuntimeException failure) {
             String code = failure instanceof ReportingException known ? known.code()
                     : failure instanceof org.springframework.dao.DataAccessException ? "STORAGE_UNAVAILABLE" : "INTERNAL_ERROR";
             repository.fail(job.view().id(), job.leaseId(), code);
+            LOG.warn("report_export_event outcome=FAILED exportId={} kind={} errorCode={}",
+                    job.view().id(), job.kind(), code);
         }
         return true;
     }

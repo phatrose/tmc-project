@@ -7,7 +7,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.PlatformTransactionManager;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import vn.tmc.central.reportingaudit.api.ReportingSources.AttendanceSource;
 import vn.tmc.central.reportingaudit.api.ReportingSources.PayrollAttendance;
 import vn.tmc.central.reportingaudit.api.ReportingSources.EmployeeSource;
@@ -55,8 +55,9 @@ public class ReportingConfiguration {
     }
 
     @Bean
-    ReportExportService reportExportService(PostgresReportingRepository repository, ReportingAccess access, Clock clock) {
-        return new ReportExportService(repository, access, clock);
+    ReportExportService reportExportService(PostgresReportingRepository repository, ReportingAccess access, Clock clock,
+            ObjectProvider<vn.tmc.central.audit.api.SecurityAuditPort> audit) {
+        return new ReportExportService(repository, access, clock, audit.getIfAvailable());
     }
 
     @Bean

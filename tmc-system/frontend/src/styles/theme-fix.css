@@ -1,0 +1,71 @@
+/* theme-fix 2026-12-29 — sidebar/ops-strip/topbar/KPI theo theme tokens.
+   Lỗi: premium.css khóa sidebar + ops-strip navy "cả hai theme" nên theme
+   sáng vẫn đen. Lớp này import cuối: sáng = warm mist/trắng chữ navy,
+   tối = Control Room navy. QR lật ngang + sơ tán không liên quan. */
+:root{
+  --sidebar-bg:#FBFBF8; --sidebar-ink:#111B29; --sidebar-ink-2:#39424F;
+  --sidebar-muted:#6D7684; --sidebar-faint:#9AA3AE; --sidebar-hover:#EEF0E9;
+  --sidebar-line:#DFE1D8; --sidebar-card:#FFFFFF;
+  --ops-bg:#FFFFFF; --ops-ink:#111B29; --ops-label:#6D7684; --ops-line:#DFE1D8;
+}
+[data-theme="dark"]{
+  --sidebar-bg:#111B29; --sidebar-ink:#FFFFFF; --sidebar-ink-2:#C3CCD9;
+  --sidebar-muted:#7E8BA0; --sidebar-faint:#5D6A7D; --sidebar-hover:#16233A;
+  --sidebar-line:#1D2C46; --sidebar-card:#16233A;
+  --ops-bg:#111B29; --ops-ink:#EEF1F6; --ops-label:#7E8BA0; --ops-line:#1D2C46;
+}
+/* sidebar */
+.sidebar{background:var(--sidebar-bg)!important;color:var(--sidebar-ink-2)!important;
+  border-right:1px solid var(--sidebar-line);scrollbar-color:var(--sidebar-line) transparent}
+.brand-text strong{color:var(--sidebar-ink)!important}
+.brand-text span{color:var(--sidebar-muted)!important}
+.sidebar-section-label{color:var(--sidebar-faint)!important}
+.sidebar nav a{color:var(--sidebar-ink-2)!important}
+.sidebar nav a svg{color:var(--sidebar-muted)!important;opacity:1}
+.sidebar nav a:hover{background:var(--sidebar-hover)!important;color:var(--sidebar-ink)!important;filter:none}
+.sidebar nav a:hover svg{color:var(--sidebar-ink)!important}
+.sidebar nav a[aria-current="page"]{background:#B7ED65!important;color:#111B29!important}
+.sidebar nav a[aria-current="page"] svg{color:#111B29!important}
+.sidebar .session-meta{background:var(--sidebar-card)!important;color:var(--sidebar-ink-2)!important;
+  border:1px solid var(--sidebar-line)!important}
+.session-timer{color:var(--sidebar-muted)!important}
+.sidebar .session button{border-color:var(--sidebar-line)!important;color:var(--sidebar-ink-2)!important;background:transparent}
+.sidebar .session button:hover{background:var(--sidebar-hover)!important;color:var(--sidebar-ink)!important}
+.sidebar-collapse{border-color:var(--sidebar-line)!important;color:var(--sidebar-muted)!important;background:transparent}
+.sidebar-collapse:hover{background:var(--sidebar-hover)!important;color:var(--sidebar-ink)!important}
+/* ops strip SYSTEM ONLINE/OFFLINE */
+.ops-strip{background:var(--ops-bg)!important;color:var(--ops-ink)!important;
+  border:1px solid var(--ops-line)}
+.ops-strip-item+.ops-strip-item{border-left:1px solid var(--ops-line)!important}
+.ops-strip-label{color:var(--ops-label)!important}
+.ops-strip-value{color:var(--ops-ink)}
+.ops-strip-value--live{color:#4C8A12}
+[data-theme="dark"] .ops-strip-value--live{color:#B7ED65}
+.ops-strip-value--warn{color:#9A6A14}
+[data-theme="dark"] .ops-strip-value--warn{color:#E9A94B}
+/* topbar không tràn phải */
+.topbar{max-width:100%;overflow:hidden;box-sizing:border-box}
+.topbar-title{flex:1 1 auto;min-width:0;overflow:hidden}
+.topbar-title h1{overflow:hidden;text-overflow:ellipsis}
+.topbar-actions{flex:0 1 auto;min-width:0;margin-left:12px;gap:10px}
+.topbar-actions>*{min-width:0}
+.account-badge{min-width:0}
+.account-badge strong,.account-badge small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}
+.ops-clock{flex:none}
+.theme-toggle{flex:none;white-space:nowrap}
+@media (max-width:1100px){.account-badge small{display:none}}
+@media (max-width:860px){.account-badge strong{max-width:90px}.theme-toggle span{display:none}.theme-toggle{padding:0 10px}}
+/* KPI: nhãn không bị thanh accent/highlight đè */
+.hc-kpi-cell,.tmc-kpi{position:relative;padding-top:14px!important}
+.hc-kpi-label,.tmc-kpi-label{position:relative;z-index:1;display:block;
+  margin-top:4px;padding:2px 2px 2px 4px;line-height:1.5;background:none!important;
+  overflow:visible;text-overflow:clip}
+.tmc-kpi::before{z-index:0}
+.hc-kpi-num,.tmc-kpi-value{position:relative;z-index:1;line-height:1.15;padding-left:4px}
+.hc-kpi-sub{padding-left:4px}
+/* card/bảng/modal theo token (chặn nền trắng cứng ở dark, nền tối cứng ở light) */
+.hc-card,.tmc-card,.module-card,.gate-panel,.t4-table,.tmc-toolbar,.t4-filters{
+  background:var(--surface);color:var(--ink)}
+thead th{background:var(--surface-2);color:var(--muted)}
+tbody td{color:var(--ink-2)}
+.tmc-modal,.modal,[role="dialog"]{background:var(--surface);color:var(--ink)}

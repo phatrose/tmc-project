@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { encodeQr } from '../lib/qrEncoder.js';
+import { Button } from '../components/ui/button.jsx';
+import { Badge } from '../components/ui/badge.jsx';
 
 /**
  * PHỤ TRÁCH: Task 6 — QrPage: QR cá nhân (FR-UQ-02, FR-UQ-03, FR-QR-01/02).
@@ -57,34 +59,55 @@ function QrCanvas({ token }) {
     }
   }, [token]);
   if (!qr) return <p role="alert">Không tạo được hình mã QR từ dữ liệu nhận về.</p>;
-  const quiet = 3;
+  const quiet = 4;
+  const size = qr.size;
+  // Ba vùng mắt định vị 7x7 ở ba góc: vẽ riêng đậm rõ, loại khỏi path thường.
+  const inFinder = (r, c) =>
+    (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
+  // Gộp module đen liên tiếp theo hàng thành nét dài; cao 1.08 chồng nhẹ để nét liền, không hở.
   const paths = [];
-  for (let r = 0; r < qr.size; r++) {
-    for (let c = 0; c < qr.size; c++) {
-      if (qr.modules[r * qr.size + c]) {
-        paths.push(`M${c + quiet} ${r + quiet}h1v1h-1z`);
+  for (let r = 0; r < size; r++) {
+    let c = 0;
+    while (c < size) {
+      if (qr.modules[r * size + c] && !inFinder(r, c)) {
+        const start = c;
+        while (c < size && qr.modules[r * size + c] && !inFinder(r, c)) c++;
+        const len = c - start;
+        paths.push(`M${start + quiet} ${r + quiet - 0.04}h${len}v1.08h${-len}z`);
+      } else {
+        c++;
       }
     }
   }
-  const dimension = qr.size + 2 * quiet;
+  const dimension = size + 2 * quiet;
+  const finders = [
+    [quiet, quiet],
+    [quiet + size - 7, quiet],
+    [quiet, quiet + size - 7],
+  ];
   return (
     <svg
       role="img"
       aria-label="Mã QR cá nhân đang hoạt động, quét tại cổng để chấm công"
-      width="360"
-      height="360"
+      width="440"
+      height="440"
       viewBox={`0 0 ${dimension} ${dimension}`}
       style={{
-        width: 'min(360px, 85vw)',
+        width: 'min(440px, 88vw)',
         height: 'auto',
         display: 'block',
         background: '#ffffff',
-        shapeRendering: 'crispEdges',
-        imageRendering: 'pixelated',
       }}
     >
       <rect width={dimension} height={dimension} fill="#ffffff" />
       <path d={paths.join('')} fill="#000000" />
+      {finders.map(([x, y]) => (
+        <g key={`${x}-${y}`}>
+          <rect x={x} y={y} width="7" height="7" rx="1.2" fill="#000000" />
+          <rect x={x + 1} y={y + 1} width="5" height="5" rx="0.8" fill="#ffffff" />
+          <rect x={x + 2} y={y + 2} width="3" height="3" rx="0.6" fill="#000000" />
+        </g>
+      ))}
     </svg>
   );
 }
@@ -188,8 +211,8 @@ export default function QrPage({ session }) {
   return (
     <section className="personal-qr-card">
       <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginBottom: 10 }}>
-        <span className="tmc-badge tmc-badge--accent">QR động ES256</span>
-        <span className={`tmc-badge ${badge.cls}`}>{badge.text}</span>
+        <Badge className="tmc-badge tmc-badge--accent">QR động ES256</Badge>
+        <Badge variant={state.status === 'error' ? 'destructive' : isExpired || state.status === 'refreshing' ? 'warning' : state.status === 'ready' ? 'signal' : 'secondary'} className={`tmc-badge ${badge.cls}`}>{badge.text}</Badge>
       </div>
 
       <h1>QR cá nhân</h1>
@@ -234,14 +257,14 @@ export default function QrPage({ session }) {
         {needsRelogin ? (
           <a className="primary-link" href="#/login">Đăng nhập lại</a>
         ) : (
-          <button
+          <Button
             type="button"
             className="tmc-btn-primary"
             onClick={load}
             disabled={state.status === 'loading' || state.status === 'refreshing'}
           >
             {state.status === 'error' ? 'Thử lại' : 'Cấp lại QR ngay'}
-          </button>
+          </Button>
         )}
       </div>
     </section>

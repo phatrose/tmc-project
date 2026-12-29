@@ -54,7 +54,7 @@ public class AttendanceControllerTest {
 
     private void actor(String userId) {
         var actor=new vn.tmc.central.usermgmt.api.ActorContext(userId,EMP_ID.toString(),
-            List.of(vn.tmc.central.usermgmt.api.Role.HR),List.of("attendance.approve","report.read"),List.of(FACTORY_ID.toString()),List.of(),"FACTORY");
+            List.of(vn.tmc.central.usermgmt.api.Role.HR),List.of("attendance.approve","attendance.read","report.read"),List.of(FACTORY_ID.toString()),List.of(),"FACTORY");
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
             new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(actor,null,List.of()));
     }
@@ -63,7 +63,8 @@ public class AttendanceControllerTest {
     void setUp() {
         actor("00000000-0000-4000-8000-000000000001");
         repository = new InMemoryAttendanceRepository();
-        adjustmentService = new AttendanceAdjustmentService(repository, repository);
+        adjustmentService = new AttendanceAdjustmentService(repository, repository,
+                employeeId -> FACTORY_ID.toString(), employeeId -> null, null);
         processingService = new AttendanceProcessingService(repository, repository, repository, adjustmentService);
         syncController = new AttendanceSyncController(processingService);
         attendanceController = new AttendanceController(processingService, adjustmentService);
@@ -140,6 +141,11 @@ public class AttendanceControllerTest {
         assertTrue(queryAdjResp.getBody().items().stream().anyMatch(a -> a.id().equals(adjId)));
 
         // 3. Phê duyệt yêu cầu điều chỉnh: POST /api/v1/attendance/adjustments/{id}/decision
+        // Duyệt yêu cầu phải có daily record để áp dụng (không APPROVED giả).
+        var daily = new vn.tmc.central.attendanceprocessing.internal.model.DailyAttendanceRecord(
+                "DAY-" + EMP_ID + "-2026-11-15", EMP_ID, FACTORY_ID, LocalDate.of(2026, 11, 15), null, "SHIFT_2");
+        daily.setFirstIn(Instant.parse("2026-11-15T07:00:00Z"));
+        repository.save(daily);
         actor("00000000-0000-4000-8000-000000000099");
         AdjustmentDecision decision = new AdjustmentDecision("APPROVE", "Đã xác minh camera bảo vệ", 1);
         ResponseEntity<Adjustment> decideResp = attendanceController.decideAdjustment(adjId, decision);
@@ -160,5 +166,22 @@ public class AttendanceControllerTest {
         assertEquals(HttpStatus.OK, presenceResp.getStatusCode());
         assertNotNull(presenceResp.getBody());
         assertEquals("CENTRAL_SYNCED", presenceResp.getBody().coverage());
+    }
+
+    @Test
+    @DisplayName("Presence central cho Guard web: GUARD attendance.read đúng scope FACTORY dùng được, sai nhà máy bị chặn (không cần mTLS edge)")
+    void guardPresenceCentralScope() {
+        var guard = new vn.tmc.central.usermgmt.api.ActorContext(
+                "00000000-0000-4000-8000-0000000000a1", null,
+                List.of(vn.tmc.central.usermgmt.api.Role.GUARD),
+                List.of("gate.scan", "gate.override", "gate.emergency", "attendance.read"),
+                List.of(FACTORY_ID.toString()), List.of(), "FACTORY");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(guard, null, List.of()));
+        ResponseEntity<PresenceView> ok = attendanceController.getPresence(FACTORY_ID);
+        assertEquals(HttpStatus.OK, ok.getStatusCode());
+        assertEquals("CENTRAL_SYNCED", ok.getBody().coverage());
+        assertThrows(SecurityException.class, () -> attendanceController.getPresence(
+                UUID.fromString("00000000-0000-4000-8000-000000000099")));
     }
 }

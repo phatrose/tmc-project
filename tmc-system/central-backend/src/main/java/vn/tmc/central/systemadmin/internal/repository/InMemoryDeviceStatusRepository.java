@@ -1,7 +1,6 @@
 package vn.tmc.central.systemadmin.internal.repository;
 
 import vn.tmc.central.systemadmin.internal.model.DeviceStatus;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,14 +16,14 @@ public final class InMemoryDeviceStatusRepository implements DeviceStatusReposit
     private final Map<String, DeviceStatus> store = new ConcurrentHashMap<>();
 
     public InMemoryDeviceStatusRepository() {
-        // Thiết bị trạm cổng và Edge Agent tại 2 nhà máy
-        save(new DeviceStatus("EDGE-BD-01", "EDGE_NODE", "Edge Station Bình Dương 01", "FACTORY-BD", "ONLINE", Instant.now(), "v1.2.0", "192.168.10.10", null));
-        save(new DeviceStatus("GATE-BD-01", "GATE", "Turnstile Cổng Chính BD 01", "FACTORY-BD", "ONLINE", Instant.now(), "v2.0.4", "192.168.10.21", null));
-        save(new DeviceStatus("GATE-BD-02", "GATE", "Turnstile Cổng Chính BD 02", "FACTORY-BD", "ONLINE", Instant.now(), "v2.0.4", "192.168.10.22", null));
+        // Master data thiết bị tại 2 nhà máy; chưa có heartbeat thật nên OFFLINE.
+        save(new DeviceStatus("00000000-0000-4000-8000-0000000000e2", "EDGE_NODE", "Edge Station Bình Dương 01", "00000000-0000-4000-8000-000000000023", "OFFLINE", null, "v1.2.0", "192.168.10.10", null));
+        save(new DeviceStatus("00000000-0000-4000-8000-000000000012", "GATE", "Turnstile Cổng Chính BD 01", "00000000-0000-4000-8000-000000000023", "OFFLINE", null, "v2.0.4", "192.168.10.21", null));
+        save(new DeviceStatus("00000000-0000-4000-8000-000000000013", "GATE", "Turnstile Cổng Chính BD 02", "00000000-0000-4000-8000-000000000023", "OFFLINE", null, "v2.0.4", "192.168.10.22", null));
 
-        save(new DeviceStatus("EDGE-LA-01", "EDGE_NODE", "Edge Station Long An 01", "FACTORY-LA", "ONLINE", Instant.now(), "v1.2.0", "192.168.20.10", null));
-        save(new DeviceStatus("GATE-LA-01", "GATE", "Turnstile Cổng Xưởng LA 01", "FACTORY-LA", "ONLINE", Instant.now(), "v2.0.4", "192.168.20.21", null));
-        save(new DeviceStatus("GATE-LA-02", "GATE", "Turnstile Cổng Xưởng LA 02", "FACTORY-LA", "ONLINE", Instant.now(), "v2.0.4", "192.168.20.22", null));
+        save(new DeviceStatus("00000000-0000-4000-8000-0000000000e3", "EDGE_NODE", "Edge Station Long An 01", "00000000-0000-4000-8000-000000000024", "OFFLINE", null, "v1.2.0", "192.168.20.10", null));
+        save(new DeviceStatus("00000000-0000-4000-8000-000000000014", "GATE", "Turnstile Cổng Xưởng LA 01", "00000000-0000-4000-8000-000000000024", "OFFLINE", null, "v2.0.4", "192.168.20.21", null));
+        save(new DeviceStatus("00000000-0000-4000-8000-000000000015", "GATE", "Turnstile Cổng Xưởng LA 02", "00000000-0000-4000-8000-000000000024", "OFFLINE", null, "v2.0.4", "192.168.20.22", null));
     }
 
     @Override

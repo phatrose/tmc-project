@@ -29,7 +29,7 @@ import vn.tmc.contracts.ApiError;
  * và re-auth 5 phút cho tác vụ vận hành nhạy cảm (FE-ADMIN-08).
  */
 @RestController
-@Profile("integration-preview")
+@Profile({"integration-preview", "production"})
 @RequestMapping("/api/v1")
 public final class PreviewSystemAdminController {
 
@@ -47,29 +47,42 @@ public final class PreviewSystemAdminController {
     );
 
     public record SystemConfigDto(int version, int duplicateScanWindowSeconds, int qrTtlSeconds, int revocationPollSeconds, int offlineTargetHours) {}
-    public record OperationJobDto(String id, String type, String state, Instant createdAt, Instant completedAt, String errorCode) {}
+    public record OperationJobDto(String id, String type, String state, Instant createdAt, Instant completedAt, String errorCode, String backupId, Long sizeBytes, String sha256) {}
     public record PrivacyRequestDto(String id, String userId, String type, String reason, String state, Instant createdAt, String decisionReason, int version) {}
 
     private final Administration administration;
     private final GateManagement gateManagement;
     private final Authentication authentication;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private final tools.jackson.databind.ObjectMapper objectMapper;
+    @org.springframework.beans.factory.annotation.Value("${TMC_BACKUP_DIR:/var/lib/tmc/backups}")
+    private String backupDir = "/var/lib/tmc/backups";
     private final Map<String, Integer> resourceVersions = new ConcurrentHashMap<>();
     private final Map<String, OperationJobDto> operationJobs = new ConcurrentHashMap<>();
     private final Map<String, PrivacyRequestDto> privacyRequests = new ConcurrentHashMap<>();
 
     public PreviewSystemAdminController(Administration administration, GateManagement gateManagement) {
-        this(administration, gateManagement, null);
+        this(administration, gateManagement, null, null, null);
+    }
+
+    public PreviewSystemAdminController(Administration administration, GateManagement gateManagement,
+            Authentication authentication) {
+        this(administration, gateManagement, authentication, null, null);
     }
 
     @Autowired
     public PreviewSystemAdminController(
             Administration administration,
             GateManagement gateManagement,
-            @Autowired(required = false) Authentication authentication
+            @Autowired(required = false) Authentication authentication,
+            @Autowired(required = false) org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+            @Autowired(required = false) tools.jackson.databind.ObjectMapper objectMapper
     ) {
         this.administration = Objects.requireNonNull(administration, "administration required");
         this.gateManagement = Objects.requireNonNull(gateManagement, "gateManagement required");
         this.authentication = authentication;
+        this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
     }
 
     private int checkAndBumpVersion(String resourceKey, Object expectedVersionRaw) {
@@ -103,7 +116,36 @@ public final class PreviewSystemAdminController {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .header("X-Request-Id", requestId)
                 .header("Cache-Control", "no-store")
-                .body(new ApiError("VERSION_CONFLICT", ex.getMessage(), requestId, false));
+                .body(new ApiError("VERSION_CONFLICT", "Phiên bản tài nguyên đã thay đổi, vui lòng tải lại.", requestId, false));
+    }
+
+    /** Body Map không qua bean-validation: field lạ/thiếu đều 400 nêu rõ field (CONTRACT-V1 §2). */
+    private static void requireOnlyKeys(Map<String, ?> body, Set<String> allowed) {
+        if (body == null) return;
+        for (String key : body.keySet()) {
+            if (!allowed.contains(key)) throw new IllegalArgumentException("Trường không được hỗ trợ: " + key + ".");
+        }
+    }
+    private static void requireFields(Map<String, ?> body, String... fields) {
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        for (String field : fields) {
+            Object value = body == null ? null : body.get(field);
+            if (value == null || String.valueOf(value).isBlank()) missing.add(field);
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException("Thiếu trường bắt buộc: " + String.join(", ", missing) + ".");
+        }
+    }
+    /** Page wire thống nhất {items,page,size,totalElements,totalPages}; page cực lớn -> rỗng, không tràn offset. */
+    private static <T> Map<String, Object> pageMap(List<T> all, int page, int size) {
+        vn.tmc.contracts.Pagination.validate(page, size);
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("items", vn.tmc.contracts.Pagination.slice(all, page, size));
+        result.put("page", page);
+        result.put("size", size);
+        result.put("totalElements", all.size());
+        result.put("totalPages", vn.tmc.contracts.Pagination.totalPages(all.size(), size));
+        return result;
     }
 
     private ActorContext requireActor() {
@@ -136,11 +178,42 @@ public final class PreviewSystemAdminController {
         boolean allowed = actor.roles().contains(Role.ADMIN)
                 || actor.roles().contains(Role.AUDITOR)
                 || actor.roles().contains(Role.HR)
-                || actor.roles().contains(Role.GUARD);
+                || actor.roles().contains(Role.GUARD)
+                || actor.permissions().contains("gate.read");
         if (!allowed) {
             throw new AccessDeniedException("Không có quyền xem danh sách cổng kiểm soát.");
         }
         return actor;
+    }
+
+    /** Nhà máy có thuộc scope của actor không (GLOBAL: mọi nhà máy). */
+    private static boolean isFactoryInScope(ActorContext actor, String factoryId) {
+        if (ActorContext.SCOPE_GLOBAL.equals(actor.scope())) {
+            return true;
+        }
+        return factoryId != null && actor.factoryIds().contains(factoryId);
+    }
+
+    /** factoryId cụ thể ngoài scope -> 403; null/ALL thì caller phải lọc theo scope. */
+    private static void requireRequestedFactoryInScope(ActorContext actor, String factoryId) {
+        if (factoryId != null && !factoryId.isBlank() && !"ALL".equalsIgnoreCase(factoryId)
+                && !isFactoryInScope(actor, factoryId)) {
+            throw new AccessDeniedException("Không có quyền truy cập nhà máy ngoài phạm vi được gán.");
+        }
+    }
+
+    private static <T> List<T> filterByFactoryScope(ActorContext actor, List<T> items,
+                                                    java.util.function.Function<T, String> factoryOf) {
+        if (ActorContext.SCOPE_GLOBAL.equals(actor.scope())) {
+            return items;
+        }
+        return items.stream().filter(i -> isFactoryInScope(actor, factoryOf.apply(i))).toList();
+    }
+
+    private static void requireGlobalScope(ActorContext actor, String action) {
+        if (!ActorContext.SCOPE_GLOBAL.equals(actor.scope())) {
+            throw new AccessDeniedException("Chỉ tài khoản GLOBAL mới được " + action + ".");
+        }
     }
 
     /** Endpoint chuẩn cho Guard Console (GET /api/v1/gates?factoryId=&page=&size=). */
@@ -150,34 +223,38 @@ public final class PreviewSystemAdminController {
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "100") int size
     ) {
-        requireGateReader();
-        List<GateView> all = (factoryId == null || factoryId.isBlank() || "ALL".equalsIgnoreCase(factoryId))
-                ? gateManagement.findAllGates()
-                : gateManagement.findGatesByFactory(factoryId);
-        int safePage = Math.max(0, page);
-        int safeSize = Math.max(1, Math.min(200, size));
-        int fromIdx = Math.min(safePage * safeSize, all.size());
-        int toIdx = Math.min(fromIdx + safeSize, all.size());
-        return Map.of(
-                "items", all.subList(fromIdx, toIdx),
-                "page", safePage,
-                "size", safeSize,
-                "totalElements", all.size()
-        );
+        ActorContext actor = requireGateReader();
+        requireRequestedFactoryInScope(actor, factoryId);
+        List<GateView> all = filterByFactoryScope(actor,
+                (factoryId == null || factoryId.isBlank() || "ALL".equalsIgnoreCase(factoryId))
+                        ? gateManagement.findAllGates()
+                        : gateManagement.findGatesByFactory(factoryId),
+                GateView::factoryId);
+        return pageMap(all, page, size);
     }
 
     @GetMapping("/admin/gates")
     public List<GateView> listGates(@RequestParam(value = "factoryId", required = false) String factoryId) {
-        requireGateReader();
-        return (factoryId == null || factoryId.isBlank() || "ALL".equalsIgnoreCase(factoryId))
-                ? gateManagement.findAllGates()
-                : gateManagement.findGatesByFactory(factoryId);
+        ActorContext actor = requireGateReader();
+        requireRequestedFactoryInScope(actor, factoryId);
+        return filterByFactoryScope(actor,
+                (factoryId == null || factoryId.isBlank() || "ALL".equalsIgnoreCase(factoryId))
+                        ? gateManagement.findAllGates()
+                        : gateManagement.findGatesByFactory(factoryId),
+                GateView::factoryId);
     }
 
     @PostMapping("/admin/gates")
     public ResponseEntity<GateView> registerGate(@RequestBody Map<String, String> body) {
-        requireAdmin();
-        if (body == null) throw new IllegalArgumentException("Thiếu dữ liệu đăng ký cổng.");
+        ActorContext admin = requireAdmin();
+        if (!admin.permissions().contains("system.manage")) {
+            throw new AccessDeniedException("Yêu cầu quyền system.manage.");
+        }
+        requireOnlyKeys(body, Set.of("id", "factoryId", "edgeId", "name", "direction", "turnstileApiId"));
+        requireFields(body, "id", "factoryId", "name", "direction");
+        if (!isFactoryInScope(admin, body.get("factoryId"))) {
+            throw new AccessDeniedException("Không có quyền đăng ký cổng cho nhà máy ngoài phạm vi được gán.");
+        }
         GateView created = gateManagement.registerGate(
                 body.get("id"),
                 body.get("factoryId"),
@@ -194,9 +271,25 @@ public final class PreviewSystemAdminController {
             @PathVariable("gateId") String gateId,
             @RequestBody Map<String, Object> body
     ) {
-        requireAdmin();
-        String status = body == null || body.get("status") == null ? null : String.valueOf(body.get("status"));
-        Object expectedVersion = body == null ? null : body.get("version");
+        ActorContext admin = requireAdmin();
+        if (!admin.permissions().contains("system.manage")) {
+            throw new AccessDeniedException("Yêu cầu quyền system.manage.");
+        }
+        gateManagement.findAllGates().stream()
+                .filter(g -> g.id().equals(gateId))
+                .findFirst()
+                .ifPresent(g -> {
+                    if (!isFactoryInScope(admin, g.factoryId())) {
+                        throw new AccessDeniedException("Không có quyền sửa cổng của nhà máy ngoài phạm vi được gán.");
+                    }
+                });
+        requireOnlyKeys(body, Set.of("status", "version"));
+        requireFields(body, "status");
+        String status = String.valueOf(body.get("status")).trim().toUpperCase();
+        if (!Set.of("ACTIVE", "INACTIVE", "MAINTENANCE").contains(status)) {
+            throw new IllegalArgumentException("status: phải là ACTIVE, INACTIVE hoặc MAINTENANCE.");
+        }
+        Object expectedVersion = body.get("version");
         int nextVersion = checkAndBumpVersion("gate:" + gateId, expectedVersion);
         GateView updated = gateManagement.updateGateStatus(gateId, status);
         return ResponseEntity.ok()
@@ -206,15 +299,18 @@ public final class PreviewSystemAdminController {
 
     @GetMapping("/admin/shifts")
     public List<ShiftView> listShifts(@RequestParam(value = "factoryId", required = false) String factoryId) {
-        requireAdminOrAuditor();
+        ActorContext actor = requireAdminOrAuditor();
+        requireRequestedFactoryInScope(actor, factoryId);
         if (factoryId != null && !factoryId.isBlank() && !"ALL".equalsIgnoreCase(factoryId)) {
-            return administration.findShiftsByFactory(factoryId);
+            return filterByFactoryScope(actor, administration.findShiftsByFactory(factoryId), ShiftView::factoryId);
         }
         List<ShiftView> all = new ArrayList<>();
         for (FactoryView f : administration.findAllFactories()) {
-            all.addAll(administration.findShiftsByFactory(f.id()));
+            if (isFactoryInScope(actor, f.id())) {
+                all.addAll(administration.findShiftsByFactory(f.id()));
+            }
         }
-        return all;
+        return filterByFactoryScope(actor, all, ShiftView::factoryId);
     }
 
     @GetMapping("/admin/holidays")
@@ -222,16 +318,19 @@ public final class PreviewSystemAdminController {
             @RequestParam(value = "factoryId", required = false) String factoryId,
             @RequestParam(value = "year", required = false) Integer year
     ) {
-        requireAdminOrAuditor();
+        ActorContext actor = requireAdminOrAuditor();
+        requireRequestedFactoryInScope(actor, factoryId);
         int targetYear = year != null ? year : Year.now().getValue();
         if (factoryId != null && !factoryId.isBlank() && !"ALL".equalsIgnoreCase(factoryId)) {
-            return administration.findHolidays(factoryId, targetYear);
+            return filterByFactoryScope(actor, administration.findHolidays(factoryId, targetYear), HolidayView::factoryId);
         }
         List<HolidayView> all = new ArrayList<>();
         for (FactoryView f : administration.findAllFactories()) {
-            all.addAll(administration.findHolidays(f.id(), targetYear));
+            if (isFactoryInScope(actor, f.id())) {
+                all.addAll(administration.findHolidays(f.id(), targetYear));
+            }
         }
-        return all;
+        return filterByFactoryScope(actor, all, HolidayView::factoryId);
     }
 
     @GetMapping("/admin/configurations")
@@ -255,9 +354,10 @@ public final class PreviewSystemAdminController {
         if (!admin.permissions().contains("system.manage")) {
             throw new AccessDeniedException("Yêu cầu quyền system.manage.");
         }
-        if (body == null || body.get("version") == null) {
-            throw new IllegalArgumentException("PUT /system/config bắt buộc truyền version và đủ 4 tham số v1.");
-        }
+        requireOnlyKeys(body, Set.of("version", "duplicateScanWindowSeconds", "qrTtlSeconds",
+                "revocationPollSeconds", "offlineTargetHours"));
+        requireFields(body, "version", "duplicateScanWindowSeconds", "qrTtlSeconds",
+                "revocationPollSeconds", "offlineTargetHours");
         int dup = parseIntField(body, "duplicateScanWindowSeconds");
         int qrTtl = parseIntField(body, "qrTtlSeconds");
         int revPoll = parseIntField(body, "revocationPollSeconds");
@@ -273,12 +373,12 @@ public final class PreviewSystemAdminController {
     }
 
     private static int parseIntField(Map<String, Object> body, String field) {
-        Object v = body.get(field);
-        if (v == null) throw new IllegalArgumentException("Thiếu trường bắt buộc: " + field);
+        Object v = body == null ? null : body.get(field);
+        if (v == null) throw new IllegalArgumentException("Thiếu trường bắt buộc: " + field + ".");
         try {
             return Integer.parseInt(String.valueOf(v).trim());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Trường " + field + " phải là số nguyên.");
+            throw new IllegalArgumentException(field + ": phải là số nguyên.");
         }
     }
 
@@ -289,30 +389,41 @@ public final class PreviewSystemAdminController {
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "20") int size
     ) {
-        requireAdminOrAuditor();
+        ActorContext actor = requireAdminOrAuditor();
+        requireRequestedFactoryInScope(actor, factoryId);
         Instant now = Instant.now();
-        List<Map<String, Object>> all = administration.getDeviceStatuses(factoryId).stream()
+        List<Map<String, Object>> all = filterByFactoryScope(actor,
+                        administration.getDeviceStatuses(factoryId), DeviceStatusView::factoryId).stream()
+                .filter(d -> "EDGE_NODE".equalsIgnoreCase(d.deviceType())
+                        || "EDGE".equalsIgnoreCase(d.deviceType()))
                 .map(d -> {
                     Instant lastSeen = d.lastHeartbeatAt();
-                    String mode = lastSeen == null ? "UNKNOWN"
-                            : (lastSeen.isBefore(now.minusSeconds(90)) ? "OFFLINE" : "ONLINE");
+                    // d.status() thường đã là trạng thái hiệu lực từ heartbeat (90s)
+                    // do AdministrationService suy ra; vẫn chặn cứng ở đây:
+                    // heartbeat cũ quá 90 giây hoặc chưa từng có là OFFLINE.
+                    // AGY Round 3 (3): MAINTENANCE giữ nguyên; còn lại
+                    // heartbeat null/cũ hơn 90 giây là OFFLINE bất kể
+                    // status cũ, tươi trong 90 giây là ONLINE.
+                    String mode = "MAINTENANCE".equalsIgnoreCase(d.status())
+                            ? "MAINTENANCE"
+                            : (lastSeen == null || lastSeen.isBefore(now.minusSeconds(90)))
+                                    ? "OFFLINE"
+                                    : (d.status() == null ? "ONLINE" : d.status());
                     Map<String, Object> item = new java.util.LinkedHashMap<>();
                     item.put("edgeId", d.deviceId());
                     item.put("factoryId", d.factoryId());
                     item.put("lastSeenAt", lastSeen);
-                    item.put("pendingCount", 0);
-                    item.put("failedCount", 0);
-                    item.put("diskFreeBytes", 0L);
-                    item.put("cacheRevision", 0);
+                    // Edge chưa báo các số này về Central: null = không rõ,
+                    // không bịa số 0 như thể hàng đợi/đĩa đang trống thật.
+                    item.put("pendingCount", null);
+                    item.put("failedCount", null);
+                    item.put("diskFreeBytes", null);
+                    item.put("cacheRevision", null);
                     item.put("mode", mode);
                     return item;
                 })
                 .toList();
-        int safePage = Math.max(0, page);
-        int safeSize = Math.max(1, Math.min(100, size));
-        int fromIdx = Math.min(safePage * safeSize, all.size());
-        int toIdx = Math.min(fromIdx + safeSize, all.size());
-        return Map.of("items", all.subList(fromIdx, toIdx), "page", safePage, "size", safeSize, "totalElements", all.size());
+        return pageMap(all, page, size);
     }
 
     @PutMapping({"/admin/configurations/{key}", "/system/config/{key}"})
@@ -321,15 +432,21 @@ public final class PreviewSystemAdminController {
             @RequestBody Map<String, Object> body
     ) {
         requireAdmin();
-        String value = body == null || body.get("value") == null ? null : String.valueOf(body.get("value"));
+        requireOnlyKeys(body, Set.of("value", "version"));
+        requireFields(body, "value");
+        String value = String.valueOf(body.get("value"));
         if (IMMUTABLE_CONTRACT_CONFIGS.containsKey(key)
                 && !IMMUTABLE_CONTRACT_CONFIGS.get(key).equals(value)) {
             throw new IllegalArgumentException(
                     "Tham số cố định theo CONTRACT-V1 (" + key + "=" + IMMUTABLE_CONTRACT_CONFIGS.get(key) + ") không được thay đổi.");
         }
+        // Allowlist + kiểu/phạm vi kiểm tra trước khi tăng version/lưu:
+        // khóa lạ hoặc giá trị sai bị 400, không ghi đè cấu hình nhạy cảm.
+        String validatedValue = vn.tmc.central.systemadmin.internal.service
+                .SystemConfigurationValidator.validate(key, value);
         Object expectedVersion = body == null ? null : body.get("version");
         int nextVersion = checkAndBumpVersion("config:" + key, expectedVersion);
-        SystemConfigurationView updated = administration.updateConfiguration(key, value);
+        SystemConfigurationView updated = administration.updateConfiguration(key, validatedValue);
         return ResponseEntity.ok()
                 .header("X-Resource-Version", String.valueOf(nextVersion))
                 .body(updated);
@@ -387,10 +504,34 @@ public final class PreviewSystemAdminController {
                 throw new IllegalArgumentException("ANONYMIZE bắt buộc employeeId là UUIDv4.");
             }
         }
+        // Mục 8: BACKUP chạy thật đồng bộ; các loại chưa có worker thật trả
+        // 501 trung thực thay vì giả trạng thái QUEUED không bao giờ chạy.
+        if (!"BACKUP".equals(jobType)) {
+            String requestId = UUID.randomUUID().toString();
+            return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
+                    .header("X-Request-Id", requestId)
+                    .header("Cache-Control", "no-store")
+                    .body(new ApiError("NOT_IMPLEMENTED",
+                            "Tác vụ " + jobType + " chưa được triển khai; hệ thống không tạo job giả.",
+                            requestId, false));
+        }
+        if (jdbcTemplate == null) {
+            String requestId = UUID.randomUUID().toString();
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header("X-Request-Id", requestId)
+                    .header("Cache-Control", "no-store")
+                    .body(new ApiError("DEPENDENCY_UNAVAILABLE",
+                            "Backup cần kết nối cơ sở dữ liệu.", requestId, true));
+        }
+        Instant started = Instant.now();
+        var result = new vn.tmc.central.systemadmin.internal.service.DatabaseBackupService(
+                jdbcTemplate, java.nio.file.Path.of(backupDir), objectMapper,
+                java.time.Clock.systemUTC()).backup();
         OperationJobDto job = new OperationJobDto(
-                UUID.randomUUID().toString(), jobType, "QUEUED", Instant.now(), null, null);
+                UUID.randomUUID().toString(), jobType, "COMPLETED", started, Instant.now(), null,
+                result.backupId(), result.sizeBytes(), result.sha256());
         operationJobs.put(job.id(), job);
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(job);
+        return ResponseEntity.status(HttpStatus.CREATED).body(job);
     }
 
     @GetMapping("/operations/jobs/{id}")
@@ -400,33 +541,37 @@ public final class PreviewSystemAdminController {
         if (job == null) {
             String requestId = UUID.randomUUID().toString();
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(new ApiError("NOT_FOUND", "Không tìm thấy tác vụ vận hành: " + id, requestId, false));
+                    .body(new ApiError("NOT_FOUND", "Không tìm thấy tác vụ vận hành.", requestId, false));
         }
         return ResponseEntity.ok(job);
     }
 
     @GetMapping("/admin/factories")
     public List<FactoryView> listFactories() {
-        requireAdminOrAuditor();
-        return administration.findAllFactories();
+        ActorContext actor = requireAdminOrAuditor();
+        return filterByFactoryScope(actor, administration.findAllFactories(), FactoryView::id);
     }
 
     @GetMapping("/admin/devices")
     public List<DeviceStatusView> listDevices(@RequestParam(value = "factoryId", required = false) String factoryId) {
-        requireAdminOrAuditor();
-        return administration.getDeviceStatuses(factoryId);
+        ActorContext actor = requireAdminOrAuditor();
+        requireRequestedFactoryInScope(actor, factoryId);
+        return filterByFactoryScope(actor, administration.getDeviceStatuses(factoryId), DeviceStatusView::factoryId);
     }
 
     @GetMapping("/admin/dsr")
     public List<DataSubjectRequestView> listDsr() {
-        requireAdminOrAuditor();
+        ActorContext actor = requireAdminOrAuditor();
+        // DSR không gắn nhà máy nên không lọc theo factory được: chỉ GLOBAL.
+        requireGlobalScope(actor, "xem toàn bộ yêu cầu DSR");
         return administration.findAllDataSubjectRequests();
     }
 
     @PostMapping("/admin/dsr")
     public ResponseEntity<DataSubjectRequestView> submitDsr(@RequestBody Map<String, String> body) {
         requireAdmin();
-        if (body == null) throw new IllegalArgumentException("Thiếu dữ liệu yêu cầu DSR.");
+        requireOnlyKeys(body, Set.of("employeeId", "requestType", "reason"));
+        requireFields(body, "employeeId", "requestType");
         DataSubjectRequestView created = administration.submitDataSubjectRequest(
                 body.get("employeeId"),
                 body.get("requestType"),
@@ -441,7 +586,9 @@ public final class PreviewSystemAdminController {
             @RequestBody Map<String, String> body
     ) {
         ActorContext admin = requireAdmin();
-        if (body == null) throw new IllegalArgumentException("Thiếu trạng thái xử lý DSR.");
+        requireGlobalScope(admin, "xử lý yêu cầu DSR");
+        requireOnlyKeys(body, Set.of("status", "notes"));
+        requireFields(body, "status");
         return administration.processDataSubjectRequest(
                 requestId,
                 body.get("status"),
@@ -463,11 +610,10 @@ public final class PreviewSystemAdminController {
         if (!ALLOWED_PRIVACY_TYPES.contains(type)) {
             throw new IllegalArgumentException("type phải thuộc ACCESS | RECTIFY | ANONYMIZE.");
         }
-        if (reason.isBlank()) {
-            throw new IllegalArgumentException("reason bắt buộc khác rỗng.");
-        }
+        String safeReason = vn.tmc.central.validation.DisplayTextValidator
+                .requireSafeReason("reason", reason, 1000);
         PrivacyRequestDto dto = new PrivacyRequestDto(
-                UUID.randomUUID().toString(), actor.userId(), type, reason, "SUBMITTED", Instant.now(), null, 1);
+                UUID.randomUUID().toString(), actor.userId(), type, safeReason, "SUBMITTED", Instant.now(), null, 1);
         privacyRequests.put(dto.id(), dto);
         return ResponseEntity.status(HttpStatus.CREATED).body(dto);
     }
@@ -479,16 +625,13 @@ public final class PreviewSystemAdminController {
             @RequestParam(value = "size", defaultValue = "20") int size
     ) {
         ActorContext actor = requireActor();
-        boolean canSeeAll = actor.roles().contains(Role.ADMIN) || actor.roles().contains(Role.AUDITOR);
+        boolean canSeeAll = ActorContext.SCOPE_GLOBAL.equals(actor.scope())
+                && (actor.roles().contains(Role.ADMIN) || actor.roles().contains(Role.AUDITOR));
         List<PrivacyRequestDto> filtered = privacyRequests.values().stream()
                 .filter(r -> canSeeAll || actor.userId().equals(r.userId()))
                 .sorted(java.util.Comparator.comparing(PrivacyRequestDto::id))
                 .toList();
-        int safePage = Math.max(0, page);
-        int safeSize = Math.max(1, Math.min(100, size));
-        int fromIdx = Math.min(safePage * safeSize, filtered.size());
-        int toIdx = Math.min(fromIdx + safeSize, filtered.size());
-        return Map.of("items", filtered.subList(fromIdx, toIdx), "page", safePage, "size", safeSize, "totalElements", filtered.size());
+        return pageMap(filtered, page, size);
     }
 
     /** CONTRACT-V1 §4: PUT /api/v1/privacy/requests/{id}/decision với optimistic version (409) & system.manage. */
@@ -521,13 +664,12 @@ public final class PreviewSystemAdminController {
         if (!"APPROVE".equals(decision) && !"REJECT".equals(decision)) {
             throw new IllegalArgumentException("decision phải là APPROVE hoặc REJECT.");
         }
-        if (reason.isBlank()) {
-            throw new IllegalArgumentException("reason bắt buộc khác rỗng.");
-        }
+        String safeReason = vn.tmc.central.validation.DisplayTextValidator
+                .requireSafeReason("reason", reason, 1000);
         String nextState = "APPROVE".equals(decision) ? "APPROVED" : "REJECTED";
         PrivacyRequestDto updated = new PrivacyRequestDto(
                 existing.id(), existing.userId(), existing.type(), existing.reason(),
-                nextState, existing.createdAt(), reason, existing.version() + 1);
+                nextState, existing.createdAt(), safeReason, existing.version() + 1);
         privacyRequests.put(id, updated);
         return ResponseEntity.ok(updated);
     }

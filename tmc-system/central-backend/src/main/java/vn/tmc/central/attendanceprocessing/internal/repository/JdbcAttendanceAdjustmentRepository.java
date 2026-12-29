@@ -65,8 +65,23 @@ public final class JdbcAttendanceAdjustmentRepository implements AttendanceAdjus
     }
 
     @Override
-    public void save(AttendanceAdjustment a) {
-        jdbc.update(
+    public Optional<AttendanceAdjustment> findAdjustmentByIdForUpdate(UUID id) {
+        // Khóa dòng tới hết transaction decide: quyết định đồng thời thứ hai
+        // phải chờ, sau đó đọc lại trạng thái/version mới và bị chặn.
+        List<AttendanceAdjustment> rows = jdbc.query(
+                "SELECT id, event_id, employee_id, created_by, proposed_occurred_at, proposed_direction, "
+                        + "reason, state, decided_by, decision_reason, created_at, decided_at, version "
+                        + "FROM attendance_adjustments WHERE id = ? FOR UPDATE",
+                JdbcAttendanceAdjustmentRepository::mapAdjustment,
+                id);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    @Override
+    public boolean save(AttendanceAdjustment a) {
+        // Version lạc quan như daily: decide đã incrementVersion() nên chỉ
+        // ghi đè khi version DB = version mới - 1; tạo mới luôn chèn được.
+        int updated = jdbc.update(
                 "INSERT INTO attendance_adjustments "
                         + "(id, event_id, employee_id, created_by, proposed_occurred_at, proposed_direction, "
                         + "reason, state, decided_by, decision_reason, created_at, decided_at, version) "
@@ -74,7 +89,8 @@ public final class JdbcAttendanceAdjustmentRepository implements AttendanceAdjus
                         + "ON CONFLICT (id) DO UPDATE SET "
                         + "state = EXCLUDED.state, decided_by = EXCLUDED.decided_by, "
                         + "decision_reason = EXCLUDED.decision_reason, decided_at = EXCLUDED.decided_at, "
-                        + "version = EXCLUDED.version",
+                        + "version = EXCLUDED.version "
+                        + "WHERE attendance_adjustments.version = EXCLUDED.version - 1",
                 a.getId(),
                 a.getEventId(),
                 a.getEmployeeId(),
@@ -88,6 +104,7 @@ public final class JdbcAttendanceAdjustmentRepository implements AttendanceAdjus
                 toTs(a.getCreatedAt()),
                 toTs(a.getDecidedAt()),
                 a.getVersion());
+        return updated > 0;
     }
 
     @Override

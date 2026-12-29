@@ -1,0 +1,44 @@
+/* shadcn/ui + Tailwind v4 — TMC Control Room tokens.
+   No Preflight: existing TMC styles keep their resets; utilities only. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@custom-variant dark (&:is([data-theme="dark"] *));
+
+:root{
+  --background:#F3F4F0; --foreground:#111B29;
+  --card:#FFFFFF; --card-foreground:#111B29;
+  --popover:#FFFFFF; --popover-foreground:#111B29;
+  --primary:#6559E8; --primary-foreground:#FFFFFF;
+  --secondary:#E9EBE4; --secondary-foreground:#111B29;
+  --muted:#E9EBE4; --muted-foreground:#5B6575;
+  --accent:#E4E1FB; --accent-foreground:#4638C9;
+  --destructive:#E15E68; --destructive-foreground:#FFFFFF;
+  --border:#DFE1D8; --input:#C9CCC0; --ring:#6559E8;
+  --signal:#B7ED65; --warning:#E9A94B;
+  --radius:0.625rem;
+}
+[data-theme="dark"]{
+  --background:#0C1320; --foreground:#EDF1F7;
+  --card:#111B29; --card-foreground:#EDF1F7;
+  --popover:#16212F; --popover-foreground:#EDF1F7;
+  --primary:#6559E8; --primary-foreground:#FFFFFF;
+  --secondary:#1B2738; --secondary-foreground:#EDF1F7;
+  --muted:#1B2738; --muted-foreground:#9AA7BA;
+  --accent:#232E45; --accent-foreground:#C9C2FF;
+  --destructive:#E15E68; --destructive-foreground:#FFFFFF;
+  --border:#22304A; --input:#2C3D5C; --ring:#8B7FFF;
+}
+@theme inline{
+  --color-background:var(--background); --color-foreground:var(--foreground);
+  --color-card:var(--card); --color-card-foreground:var(--card-foreground);
+  --color-popover:var(--popover); --color-popover-foreground:var(--popover-foreground);
+  --color-primary:var(--primary); --color-primary-foreground:var(--primary-foreground);
+  --color-secondary:var(--secondary); --color-secondary-foreground:var(--secondary-foreground);
+  --color-muted:var(--muted); --color-muted-foreground:var(--muted-foreground);
+  --color-accent:var(--accent); --color-accent-foreground:var(--accent-foreground);
+  --color-destructive:var(--destructive); --color-destructive-foreground:var(--destructive-foreground);
+  --color-border:var(--border); --color-input:var(--input); --color-ring:var(--ring);
+  --color-signal:var(--signal); --color-warning:var(--warning);
+  --radius-lg:var(--radius); --radius-md:calc(var(--radius) - 2px); --radius-sm:calc(var(--radius) - 4px);
+}

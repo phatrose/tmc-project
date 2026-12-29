@@ -1,15 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { request } from '../api.js';
 import { routes, canAccess } from '../navigation.js';
+import { Button } from '../components/ui/button.jsx';
+import { Badge } from '../components/ui/badge.jsx';
+import { NumberTicker } from '../components/magicui/number-ticker.jsx';
+import { BorderBeam } from '../components/magicui/border-beam.jsx';
+import { connectionLabel, deviceEffectiveStatus, formatHeartbeat, gateConnectionStatus, gateLastHeartbeat, gateSystemStatus, summarizeGates } from '../lib/deviceStatus.js';
+import { factoryLabel, normalizeFactories } from '../lib/factories.js';
+import { shortId } from '../lib/shortId.js';
 
-function primaryRole(session) {
+export function primaryRole(session) {
   const roles = session?.actor?.roles || [];
   if (roles.includes('ADMIN')) return 'ADMIN';
+  if (roles.includes('EXECUTIVE')) return 'EXECUTIVE';
   if (roles.includes('AUDITOR')) return 'AUDITOR';
   if (roles.includes('HR')) return 'HR';
+  if (roles.includes('SUPERVISOR')) return 'SUPERVISOR';
   if (roles.includes('GUARD')) return 'GUARD';
   if (roles.includes('EMPLOYEE')) return 'EMPLOYEE';
-  return 'GUEST';
+  return session ? 'MEMBER' : 'GUEST';
 }
 
 const ROLE_META = {
@@ -17,7 +26,7 @@ const ROLE_META = {
     greeting: 'Quản trị viên',
     subtitle: 'Điều hành kiểm soát cổng, nhân sự và cấu hình toàn hệ thống TMC.',
     primary: { label: 'Quản trị hệ thống', href: '#/administration' },
-    priorityIds: ['administration', 'employees', 'reports', 'kiosk'],
+    priorityIds: ['administration', 'attendance', 'guard', 'reports'],
   },
   HR: {
     greeting: 'Nhân sự',
@@ -37,6 +46,24 @@ const ROLE_META = {
     primary: { label: 'Mở báo cáo & Audit', href: '#/reports' },
     priorityIds: ['reports', 'attendance', 'kiosk'],
   },
+  SUPERVISOR: {
+    greeting: 'Giám sát viên',
+    subtitle: 'Theo dõi chấm công của đội, xử lý điều chỉnh chờ duyệt và hiện diện tại cổng.',
+    primary: { label: 'Mở bảng chấm công', href: '#/attendance' },
+    priorityIds: ['attendance', 'guard', 'employees', 'reports'],
+  },
+  EXECUTIVE: {
+    greeting: 'Ban điều hành',
+    subtitle: 'Tổng quan vận hành, báo cáo công và kiểm toán toàn hệ thống TMC.',
+    primary: { label: 'Mở báo cáo & Audit', href: '#/reports' },
+    priorityIds: ['reports', 'attendance', 'kiosk'],
+  },
+  MEMBER: {
+    greeting: 'bạn',
+    subtitle: 'Theo dõi chấm công và các chức năng được cấp quyền trong hệ thống TMC.',
+    primary: { label: 'Mở chấm công', href: '#/attendance' },
+    priorityIds: ['attendance', 'qr', 'kiosk'],
+  },
   EMPLOYEE: {
     greeting: 'Nhân viên',
     subtitle: 'Sử dụng mã QR động ES256 (60 giây) để qua cổng và theo dõi công cá nhân.',
@@ -50,12 +77,6 @@ const ROLE_META = {
     priorityIds: [],
   },
 };
-
-function shortId(value) {
-  if (!value) return '—';
-  const str = String(value);
-  return str.length > 14 ? `${str.slice(0, 8)}…` : str;
-}
 
 function RingGauge({ value, total, color = 'var(--accent)' }) {
   const r = 18;
@@ -123,11 +144,14 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
   const [status, setStatus] = useState(session ? 'loading' : 'idle');
   const [error, setError] = useState('');
   const [live, setLive] = useState({
-    employeeCount: 0,
+    employeeCount: null,
     gates: [],
-    eventTotal: 0,
+    devices: null,
+    eventTotal: null,
     recentEvents: [],
     pendingAdjustments: [],
+    factories: [],
+    errors: {},
   });
 
   async function loadLive(signal) {
@@ -138,27 +162,44 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
     setStatus('loading');
     setError('');
     try {
-      const [evRes, adjRes, gateRes, empRes] = await Promise.allSettled([
+      const canReadDevices = (session.actor.roles || []).includes('ADMIN')
+        || (session.actor.roles || []).includes('AUDITOR');
+      const [evRes, adjRes, gateRes, empRes, devRes, facRes] = await Promise.allSettled([
         request('/attendance/events?page=0&size=8', { signal }),
         request('/attendance/adjustments?page=0&size=20', { signal }),
         showOrgGateMetrics ? request('/admin/gates', { signal }) : Promise.resolve([]),
         showOrgGateMetrics ? request('/employees?page=0&size=1', { signal }) : Promise.resolve(null),
+        showOrgGateMetrics && canReadDevices ? request('/admin/devices', { signal }) : Promise.resolve(null),
+        canReadDevices ? request('/admin/factories', { signal }) : Promise.resolve(null),
       ]);
+      // API lỗi hiện lỗi/không rõ, không biến thành số 0 hay danh sách rỗng giả.
+      const errors = {};
+      const noteError = (key, res) => {
+        if (res.status === 'rejected' && res.reason?.name !== 'AbortError') {
+          errors[key] = res.reason?.message || 'Không tải được dữ liệu.';
+        }
+      };
+      noteError('events', evRes); noteError('adjustments', adjRes);
+      noteError('gates', gateRes); noteError('employees', empRes); noteError('devices', devRes);
       const events = evRes.status === 'fulfilled' && Array.isArray(evRes.value?.items) ? evRes.value.items : [];
-      const eventTotal = evRes.status === 'fulfilled' ? (evRes.value?.total ?? events.length) : 0;
+      const eventTotal = evRes.status === 'fulfilled' ? Number(evRes.value?.totalElements ?? events.length) : null;
       const adjustments = adjRes.status === 'fulfilled' && Array.isArray(adjRes.value?.items) ? adjRes.value.items : [];
       const pendingAdj = adjustments.filter((a) => (a.state || a.status) === 'PENDING');
       const gates = gateRes.status === 'fulfilled' && Array.isArray(gateRes.value) ? gateRes.value : [];
+      const devices = devRes.status === 'fulfilled' && Array.isArray(devRes.value) ? devRes.value : null;
       const empTotal = empRes.status === 'fulfilled' && empRes.value
-        ? (empRes.value?.totalElements ?? empRes.value?.total ?? empRes.value?.items?.length ?? 0)
-        : 0;
+        ? Number(empRes.value?.totalElements ?? 0)
+        : null;
 
       setLive({
         employeeCount: empTotal,
         gates,
+        devices,
         eventTotal,
         recentEvents: events,
         pendingAdjustments: pendingAdj,
+        factories: facRes.status === 'fulfilled' ? normalizeFactories(facRes.value) : [],
+        errors,
       });
       setStatus('ready');
     } catch (err) {
@@ -225,24 +266,30 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
     ...allowedModules.filter((m) => !copy.priorityIds.includes(m.id)),
   ].slice(0, 4);
 
-  const totalGates = live.gates.length;
-  const activeGates = live.gates.filter((g) => g.status === 'ACTIVE').length;
-  const inactiveGates = Math.max(0, totalGates - activeGates);
+  const gateSummary = summarizeGates(live.gates, live.devices);
+  const totalGates = gateSummary.total;
+  const onlineGates = gateSummary.online;
+  const systemStatus = gateSystemStatus(gateSummary, Boolean(live.errors.gates));
+  const edgeNodes = Array.isArray(live.devices)
+    ? live.devices.filter((d) => d.deviceType === 'EDGE_NODE') : null;
+  const onlineEdges = edgeNodes
+    ? edgeNodes.filter((d) => deviceEffectiveStatus(d) === 'ONLINE').length : null;
   const inGates = live.gates.filter((g) => g.direction === 'IN').length;
   const outGates = live.gates.filter((g) => g.direction === 'OUT').length;
 
   const inEvents = live.recentEvents.filter((e) => e.direction === 'IN').length;
   const outEvents = live.recentEvents.filter((e) => e.direction === 'OUT').length;
-  const onlineEvents = live.recentEvents.filter((e) => (e.source || 'ONLINE') === 'ONLINE').length;
-  const offlineEvents = Math.max(0, live.recentEvents.length - onlineEvents);
+  const onlineEvents = live.recentEvents.filter((e) => e.source === 'ONLINE').length;
+  const offlineEvents = live.recentEvents.filter((e) => e.source === 'OFFLINE').length;
+  const unknownSourceEvents = live.recentEvents.length - onlineEvents - offlineEvents;
 
   const factoryGroups = live.gates.reduce((acc, g) => {
     const key = g.factoryId || 'Khác';
     acc[key] = (acc[key] || 0) + 1;
     return acc;
   }, {});
-  const factoryBars = Object.entries(factoryGroups).map(([name, count]) => ({
-    label: name.replace(/^FACTORY-/, 'Nhà máy '),
+  const factoryBars = Object.entries(factoryGroups).map(([factoryId, count]) => ({
+    label: factoryId === 'Khác' ? 'Khác' : factoryLabel(factoryId, live.factories),
     count,
     pct: totalGates > 0 ? Math.round((count / totalGates) * 100) : 0,
   }));
@@ -254,19 +301,40 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
       {/* Top Greeting Strip */}
       <div className="hc-greeting">
         <div>
-          <h2>Xin chào {copy.greeting}, chào mừng đến với TMC Access Control</h2>
+          <span className="module-label">Live Operations Overview</span>
+          <h2>Xin chào {copy.greeting}</h2>
           <p>{copy.subtitle}</p>
         </div>
         <div className="hc-greeting-actions">
-          <a className="primary-link" href={copy.primary.href}>{copy.primary.label}</a>
+          <a className="tmc-btn-primary" href={copy.primary.href}>{copy.primary.label}</a>
         </div>
       </div>
+      {showOrgGateMetrics && (
+        <div className="ops-strip" aria-label="Trạng thái vận hành trực tiếp">
+          <div className="ops-strip-item">
+            <span className="ops-strip-label">System</span>
+            <strong className={`ops-strip-value${systemStatus === 'ONLINE' ? ' ops-strip-value--live' : systemStatus === 'DEGRADED' ? ' ops-strip-value--warn' : ''}`}>{isLoading ? '—' : <>{systemStatus === 'ONLINE' && <span className="ops-live-dot" aria-hidden="true" />}{connectionLabel(systemStatus)}</>}</strong>
+          </div>
+          <div className="ops-strip-item">
+            <span className="ops-strip-label">Connected Gates</span>
+            <strong className="ops-strip-value">{isLoading || live.errors.gates ? '—' : `${String(onlineGates).padStart(2, '0')} / ${String(totalGates).padStart(2, '0')}`}</strong>
+          </div>
+          <div className="ops-strip-item">
+            <span className="ops-strip-label">Access Scope</span>
+            <strong className="ops-strip-value">{session.actor.scope}</strong>
+          </div>
+          <div className="ops-strip-item">
+            <span className="ops-strip-label">Pending Review</span>
+            <strong className={`ops-strip-value${live.pendingAdjustments.length > 0 ? ' ops-strip-value--warn' : ''}`}>{isLoading || live.errors.adjustments ? '—' : live.pendingAdjustments.length}</strong>
+          </div>
+        </div>
+      )}
 
-      {status === 'error' && (
+      {(status === 'error' || Object.keys(live.errors).length > 0) && (
         <div className="notice error" role="alert">
-          <strong>Không đồng bộ được số liệu trực tiếp</strong>
-          <p>{error}</p>
-          <button type="button" onClick={() => loadLive()} style={{ marginTop: 8 }}>Thử tải lại</button>
+          <strong>Không đồng bộ được một phần số liệu trực tiếp</strong>
+          <p>{error || Object.values(live.errors).join(' · ')}</p>
+          <Button type="button" variant="outline" onClick={() => loadLive()} style={{ marginTop: 8 }}>Thử tải lại</Button>
         </div>
       )}
 
@@ -283,20 +351,20 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
               {showOrgGateMetrics && (
                 <div className="hc-kpi-cell">
                   <span className="hc-kpi-label">Nhân sự trong phạm vi</span>
-                  {isLoading ? <span className="ops-skeleton" /> : <strong className="hc-kpi-num">{live.employeeCount}</strong>}
+                  {isLoading ? <span className="ops-skeleton" /> : live.employeeCount == null ? <strong className="hc-kpi-num">—</strong> : <strong className="hc-kpi-num"><NumberTicker value={live.employeeCount} /></strong>}
                   <span className="hc-kpi-sub">Hồ sơ đang quản lý</span>
                 </div>
               )}
               <div className="hc-kpi-cell">
                 <span className="hc-kpi-label">Lượt quét ghi nhận</span>
-                {isLoading ? <span className="ops-skeleton" /> : <strong className="hc-kpi-num hc-kpi-num--success">{live.eventTotal}</strong>}
+                {isLoading ? <span className="ops-skeleton" /> : live.eventTotal == null ? <strong className="hc-kpi-num">—</strong> : <strong className="hc-kpi-num hc-kpi-num--success"><NumberTicker value={live.eventTotal} /></strong>}
                 <span className="hc-kpi-sub">Sự kiện bất biến</span>
               </div>
               <div className="hc-kpi-cell">
                 <span className="hc-kpi-label">Điều chỉnh chờ duyệt</span>
-                {isLoading ? <span className="ops-skeleton" /> : (
+                {isLoading ? <span className="ops-skeleton" /> : live.errors.adjustments ? <strong className="hc-kpi-num">—</strong> : (
                   <strong className={`hc-kpi-num${live.pendingAdjustments.length > 0 ? ' hc-kpi-num--warning' : ''}`}>
-                    {live.pendingAdjustments.length}
+                    <NumberTicker value={live.pendingAdjustments.length} />
                   </strong>
                 )}
                 <span className="hc-kpi-sub">Trạng thái PENDING</span>
@@ -313,7 +381,7 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
           {showOrgGateMetrics && (
             <section className="hc-card" aria-label="Trạng thái cổng và thiết bị">
               <div className="hc-card-head">
-                <h3>Trạng thái Cổng &amp; Thiết bị</h3>
+                <h3>Gate Monitoring</h3>
                 {canAccess(routes.find((r) => r.id === 'administration'), session) && (
                   <a href="#/administration" className="ops-panel-link">Quản lý cổng →</a>
                 )}
@@ -322,35 +390,39 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
                 <div className="ops-skeleton-rows" aria-busy="true">
                   <span className="ops-skeleton ops-skeleton--row" />
                 </div>
+              ) : live.errors.gates ? (
+                <p className="ops-empty" role="alert">Không tải được trạng thái cổng: {live.errors.gates}</p>
               ) : (
-                <div className="hc-stat-row">
-                  <div className="hc-kpi-cell">
-                    <span className="hc-kpi-label">Tổng trạm cổng</span>
-                    <strong className="hc-kpi-num">{totalGates}</strong>
-                    <span className="hc-kpi-sub">Tạm dừng: {inactiveGates}</span>
-                  </div>
-                  <div className="hc-stat-item">
-                    <RingGauge value={activeGates} total={totalGates} color="var(--success-ink)" />
-                    <div>
-                      <strong>Đang hoạt động</strong>
-                      <span>{activeGates}/{totalGates} cổng</span>
-                    </div>
-                  </div>
-                  <div className="hc-stat-item">
-                    <RingGauge value={inGates} total={totalGates} color="var(--accent)" />
-                    <div>
-                      <strong>Cổng chiều Vào (IN)</strong>
-                      <span>{inGates}/{totalGates} cổng</span>
-                    </div>
-                  </div>
-                  <div className="hc-stat-item">
-                    <RingGauge value={outGates} total={totalGates} color="var(--ink-soft)" />
-                    <div>
-                      <strong>Cổng chiều Ra (OUT)</strong>
-                      <span>{outGates}/{totalGates} cổng</span>
-                    </div>
-                  </div>
+                <>
+                <div className="gate-grid">
+                  {live.gates.map((g) => {
+                    const connection = gateConnectionStatus(g, live.devices);
+                    const online = connection === 'ONLINE';
+                    return (
+                    <article key={g.id || g.code} className={`gate-panel relative overflow-hidden${online ? ' gate-panel--online' : ' gate-panel--offline'}`}>
+                      {online && <BorderBeam />}
+                      <div className="gate-panel-top">
+                        <span className="gate-code" title={g.id || ''}>{g.name || g.code || shortId(g.id)}</span>
+                        <Badge variant={online ? 'signal' : connection === 'WARNING' || connection === 'MAINTENANCE' ? 'warning' : connection === 'ERROR' ? 'destructive' : 'secondary'} className={`gate-state gate-state--${String(connection).toLowerCase()}`}>
+                          <span className="gate-state-dot" aria-hidden="true" />
+                          {connectionLabel(connection)}
+                        </Badge>
+                      </div>
+                      <strong className="gate-direction">{g.direction === 'IN' ? 'ENTRY / IN' : g.direction === 'OUT' ? 'EXIT / OUT' : g.direction}</strong>
+                      <span className="gate-meta">Cấu hình: {g.status || 'KHÔNG RÕ'} · {formatHeartbeat(gateLastHeartbeat(g, live.devices))}</span>
+                    </article>
+                    );
+                  })}
+                  {live.gates.length === 0 && <p className="ops-empty">Chưa có trạm cổng nào trong phạm vi.</p>}
                 </div>
+                <p className="gate-summary">
+                  {onlineGates} / {totalGates} CỔNG ONLINE
+                  {gateSummary.offline > 0 ? ` · ${gateSummary.offline} OFFLINE` : ''}
+                  {gateSummary.other > 0 ? ` · ${gateSummary.other} KHÁC/KHÔNG RÕ` : ''}
+                  {edgeNodes ? ` · EDGE ${onlineEdges} / ${edgeNodes.length} ONLINE` : ''}
+                  {live.errors.devices ? ' · EDGE KHÔNG RÕ (lỗi tải thiết bị)' : ''}
+                </p>
+                </>
               )}
             </section>
           )}
@@ -367,6 +439,8 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
                   <span className="ops-skeleton ops-skeleton--row" />
                   <span className="ops-skeleton ops-skeleton--row" />
                 </div>
+              ) : live.errors.events ? (
+                <p className="ops-empty" role="alert">Không tải được lượt quét: {live.errors.events}</p>
               ) : (
                 <div className="hc-donut-wrap">
                   <DonutChart
@@ -381,6 +455,7 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
                     <li><span className="hc-dot" style={{ background: 'var(--accent)' }} />Chiều ra (OUT)<strong>{outEvents}</strong></li>
                     <li><span className="hc-dot" style={{ background: 'var(--ink-soft)' }} />Nguồn Online<strong>{onlineEvents}</strong></li>
                     <li><span className="hc-dot" style={{ background: 'var(--warning-ink)' }} />Nguồn Offline<strong>{offlineEvents}</strong></li>
+                    {unknownSourceEvents > 0 && <li><span className="hc-dot" style={{ background: 'var(--muted)' }} />Nguồn không rõ<strong>{unknownSourceEvents}</strong></li>}
                   </ul>
                 </div>
               )}
@@ -390,13 +465,15 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
               <section className="hc-card" aria-label="Phân bổ cổng theo nhà máy">
                 <div className="hc-card-head">
                   <h3>Phân bổ Cổng theo Nhà máy</h3>
-                  <span className="hc-card-meta">{totalGates} cổng</span>
+                  <span className="hc-card-meta">{live.errors.gates ? 'không rõ' : `${totalGates} cổng`}</span>
                 </div>
                 {isLoading ? (
                   <div className="ops-skeleton-rows" aria-busy="true">
                     <span className="ops-skeleton ops-skeleton--row" />
                     <span className="ops-skeleton ops-skeleton--row" />
                   </div>
+                ) : live.errors.gates ? (
+                  <div className="ops-empty"><p role="alert">Không tải được phân bổ cổng: {live.errors.gates}</p></div>
                 ) : factoryBars.length === 0 ? (
                   <div className="ops-empty">
                     <p>Chưa có dữ liệu phân bổ cổng cho phiên này.</p>
@@ -431,6 +508,8 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
                 <span className="ops-skeleton ops-skeleton--row" />
                 <span className="ops-skeleton ops-skeleton--row" />
               </div>
+            ) : live.errors.events ? (
+              <div className="ops-empty"><p role="alert">Không tải được nhật ký quét cổng: {live.errors.events}</p></div>
             ) : live.recentEvents.length === 0 ? (
               <div className="ops-empty">
                 <p>Chưa có lượt quẹt thẻ nào được ghi nhận trong phiên này.</p>
@@ -454,14 +533,14 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
                     {live.recentEvents.map((ev) => (
                       <tr key={ev.eventId || ev.id}>
                         <td className="mono">{ev.occurredAt ? new Date(ev.occurredAt).toLocaleTimeString('vi-VN') : '—'}</td>
-                        <td className="mono" title={ev.employeeId || ''}>{shortId(ev.employeeId)}</td>
-                        <td className="mono" title={ev.gateId || ''}>{shortId(ev.gateId)}</td>
+                        <td title={ev.employeeId || ''}>{ev.employeeName || ev.employeeCode || shortId(ev.employeeId)}</td>
+                        <td title={ev.gateId || ''}>{ev.gateName || ev.gateCode || shortId(ev.gateId)}</td>
                         <td>
-                          <span className={`ops-dir ops-dir--${(ev.direction || 'IN').toLowerCase()}`}>
-                            {ev.direction || 'IN'}
-                          </span>
+                          <Badge variant={ev.direction === 'IN' ? 'signal' : 'secondary'} className={`ops-dir ops-dir--${String(ev.direction || 'unknown').toLowerCase()}`}>
+                            {ev.direction || '—'}
+                          </Badge>
                         </td>
-                        <td>{ev.source || 'ONLINE'}</td>
+                        <td>{ev.source || '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -496,7 +575,7 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
               <h3>
                 Chờ xử lý
                 {live.pendingAdjustments.length > 0 && (
-                  <span className="hc-count-badge">{live.pendingAdjustments.length}</span>
+                  <Badge variant="warning" className="hc-count-badge">{live.pendingAdjustments.length}</Badge>
                 )}
               </h3>
               {canAccess(routes.find((r) => r.id === 'attendance'), session) && (
@@ -507,13 +586,15 @@ export default function DashboardView({ session, moduleMeta, renderIcon }) {
               <div className="ops-skeleton-rows" aria-busy="true">
                 <span className="ops-skeleton ops-skeleton--row" />
               </div>
+            ) : live.errors.adjustments ? (
+              <p className="hc-rail-empty" role="alert">Không tải được yêu cầu chờ duyệt: {live.errors.adjustments}</p>
             ) : live.pendingAdjustments.length === 0 ? (
               <p className="hc-rail-empty">Không có yêu cầu điều chỉnh công nào đang chờ duyệt.</p>
             ) : (
               <ul className="hc-pending-list">
                 {live.pendingAdjustments.slice(0, 5).map((adj) => (
                   <li key={adj.id}>
-                    <strong title={adj.employeeId || ''}>{shortId(adj.employeeId)} · {adj.workDate || '—'}</strong>
+                    <strong title={adj.employeeId || ''}>{adj.employeeName || adj.employeeCode || shortId(adj.employeeId)} · {adj.workDate || '—'}</strong>
                     <span>{adj.reason || 'Yêu cầu điều chỉnh công'}</span>
                   </li>
                 ))}

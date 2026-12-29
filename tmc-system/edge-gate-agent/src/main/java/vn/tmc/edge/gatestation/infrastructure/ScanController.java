@@ -1,7 +1,7 @@
 package vn.tmc.edge.gatestation.infrastructure;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonMappingException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DatabindException;
 import vn.tmc.contracts.ApiError;
 import vn.tmc.contracts.AttendancePayload.Direction;
 import vn.tmc.edge.edgesync.api.EventPayload.CommandMode;
@@ -126,13 +126,11 @@ public final class ScanController {
                 throw new GateStationException(Kind.VALIDATION_ERROR, "Body không được là null");
             }
             return parsed;
-        } catch (JsonMappingException mapping) {
+        } catch (DatabindException mapping) {
             // Sai kiểu, field lạ, key trùng: request sai nội dung. Message của Jackson có thể trích dữ liệu nên không echo.
             throw new GateStationException(Kind.VALIDATION_ERROR, "Body có trường không hợp lệ hoặc không được hỗ trợ");
-        } catch (JsonProcessingException syntax) {
+        } catch (JacksonException syntax) {
             throw new GateStationException(Kind.MALFORMED_JSON, "Body không phải JSON hợp lệ");
-        } catch (IOException unreadable) {
-            throw new GateStationException(Kind.MALFORMED_JSON, "Không đọc được body");
         }
     }
 
@@ -147,7 +145,7 @@ public final class ScanController {
     private static String write(Object value) {
         try {
             return ScanWireJson.MAPPER.writeValueAsString(value);
-        } catch (JsonProcessingException failure) {
+        } catch (JacksonException failure) {
             throw new IllegalStateException("Không serialize được phản hồi", failure);
         }
     }

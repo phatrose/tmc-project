@@ -20,12 +20,11 @@ public record AdjustmentRequest(
         String reason
 ) {
     public AdjustmentRequest {
-        Objects.requireNonNull(reason, "reason must not be null");
-        if (reason.length() < 10 || reason.length() > 500) {
-            throw new IllegalArgumentException("reason must be between 10 and 500 characters, got: " + reason.length());
-        }
+        // Lý do hiển thị cho HR: chặn HTML/script, nêu rõ field reason.
+        reason = vn.tmc.central.validation.DisplayTextValidator
+                .requireSafeText("reason", reason, 10, 500, true);
         if (proposedOccurredAt == null && proposedDirection == null) {
-            throw new IllegalArgumentException("At least one proposed field (proposedOccurredAt or proposedDirection) must not be null");
+            throw new IllegalArgumentException("proposedOccurredAt/proposedDirection: cần ít nhất một trường đề xuất khác rỗng.");
         }
     }
 }

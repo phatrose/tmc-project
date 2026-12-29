@@ -1,5 +1,7 @@
 package vn.tmc.central.reportingaudit.internal.service;
 
+import vn.tmc.central.audit.api.AuditEvent;
+import vn.tmc.central.audit.api.SecurityAuditPort;
 import vn.tmc.central.reportingaudit.api.ReportExport;
 import vn.tmc.central.reportingaudit.internal.model.ExportJob;
 import vn.tmc.central.reportingaudit.internal.model.ReportFile;
@@ -21,11 +23,19 @@ public final class ReportExportService {
     private final ReportingRepository repository;
     private final ReportingAccess access;
     private final Clock clock;
+    /** Mục 7: audit xuất báo cáo, cùng transaction tạo export. */
+    private final SecurityAuditPort audit;
 
     public ReportExportService(ReportingRepository repository, ReportingAccess access, Clock clock) {
+        this(repository, access, clock, null);
+    }
+
+    public ReportExportService(ReportingRepository repository, ReportingAccess access, Clock clock,
+                               SecurityAuditPort audit) {
         this.repository = repository;
         this.access = access;
         this.clock = clock;
+        this.audit = audit != null ? audit : SecurityAuditPort.noop();
     }
 
     public ReportExport attendance(ActorContext actor, UUID factoryId, String period,
@@ -59,6 +69,13 @@ public final class ReportExportService {
         return repository.idempotent(owner, path, key, hash, now, ReportExport.class, () -> {
             var view = new ReportExport(UUID.randomUUID(), ReportExport.State.QUEUED, format, now, null, null);
             repository.create(new ExportJob(view, kind, factoryId, owner, actor, period, from, to, null));
+            // Mục 7: audit yêu cầu xuất (chỉ chạy khi tạo mới, replay
+            // idempotent không ghi trùng), không ghi nội dung file.
+            audit.record(AuditEvent.of(actor.userId(), factoryId.toString(),
+                    "REPORT_EXPORT_CREATED", "REPORT_EXPORT", view.id().toString(),
+                    AuditEvent.Result.SUCCESS,
+                    "kind=" + kind + " format=" + format
+                            + (period != null ? " period=" + period : " from=" + from + " to=" + to)));
             return view;
         });
     }
@@ -72,7 +89,13 @@ public final class ReportExportService {
         if (job.view().state() != ReportExport.State.READY)
             throw new ReportingException("INVALID_STATE", "Tệp chưa sẵn sàng", 409);
         if (job.view().expiresAt() == null || !clock.instant().isBefore(job.view().expiresAt())) notFound();
-        return repository.file(id).orElseThrow(() -> new ReportingException("NOT_FOUND", "Không tìm thấy tệp", 404));
+        var file = repository.file(id)
+                .orElseThrow(() -> new ReportingException("NOT_FOUND", "Không tìm thấy tệp", 404));
+        // Mục 7: audit lần tải file thật (ai tải export nào, lúc nào).
+        audit.record(AuditEvent.of(actor.userId(), job.factoryId().toString(),
+                "REPORT_EXPORT_DOWNLOADED", "REPORT_EXPORT", id.toString(),
+                AuditEvent.Result.SUCCESS, "kind=" + kind + " format=" + job.view().format()));
+        return file;
     }
 
     private ExportJob readable(ActorContext actor, UUID id, ExportJob.Kind kind) {

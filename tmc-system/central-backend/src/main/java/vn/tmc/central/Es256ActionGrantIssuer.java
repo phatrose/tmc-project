@@ -1,6 +1,6 @@
 package vn.tmc.central;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -32,10 +32,51 @@ public final class Es256ActionGrantIssuer implements TokenIssuerPort {
     private final ObjectMapper objectMapper;
 
     public Es256ActionGrantIssuer(String keyId, Clock clock, ObjectMapper objectMapper) {
+        this(keyId, clock, objectMapper, generateEcP256KeyPair());
+    }
+
+    /**
+     * Mục 8: khóa Action Grant bền vững trên volume (không ephemeral mỗi lần
+     * recreate container). File JSON chứa PKCS8/X509 Base64, quyền 0600, thư
+     * mục 0700; nạp lại đúng khóa cũ khi restart. Grant chỉ sống 60 giây nên
+     * mất khóa không phá dữ liệu, nhưng khóa bền giúp edge verify ổn định qua
+     * restart và audit kid nhất quán.
+     */
+    public Es256ActionGrantIssuer(String keyId, Clock clock, ObjectMapper objectMapper,
+                                  java.nio.file.Path keystorePath) {
+        this(keyId, clock, objectMapper, loadOrCreate(keystorePath));
+    }
+
+    private Es256ActionGrantIssuer(String keyId, Clock clock, ObjectMapper objectMapper, KeyPair keyPair) {
         this.keyId = Objects.requireNonNull(keyId, "keyId required");
         this.clock = Objects.requireNonNull(clock, "clock required");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper required");
-        this.keyPair = generateEcP256KeyPair();
+        this.keyPair = Objects.requireNonNull(keyPair, "keyPair required");
+    }
+
+    private static KeyPair loadOrCreate(java.nio.file.Path path) {
+        Objects.requireNonNull(path, "keystorePath required");
+        try {
+            if (java.nio.file.Files.exists(path)) {
+                vn.tmc.contracts.KeystoreFile.tighten(path);
+                var node = new ObjectMapper().readTree(path.toFile());
+                var kf = java.security.KeyFactory.getInstance("EC");
+                var priv = kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(
+                        Base64.getDecoder().decode(node.get("privateKeyPkcs8Base64").asText())));
+                var pub = kf.generatePublic(new java.security.spec.X509EncodedKeySpec(
+                        Base64.getDecoder().decode(node.get("publicKeyX509Base64").asText())));
+                return new KeyPair(pub, priv);
+            }
+            KeyPair pair = generateEcP256KeyPair();
+            var mapper = new ObjectMapper();
+            var node = mapper.createObjectNode();
+            node.put("publicKeyX509Base64", Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()));
+            node.put("privateKeyPkcs8Base64", Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()));
+            vn.tmc.contracts.KeystoreFile.writeAtomically(path, mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(node));
+            return pair;
+        } catch (Exception e) {
+            throw new IllegalStateException("Không thể nạp/tạo khóa Action Grant bền vững.", e);
+        }
     }
 
     public PublicKey publicKey() {
