@@ -13,7 +13,11 @@ import { getSession, subscribeSession, getAccessToken } from './session.js';
 import { logout, request, restoreSession } from './api.js';
 import { createReportsApi } from './pages/reportsApi.js';
 import RequestState from './components/RequestState.jsx';
+import { centralStatusFromHealth } from './lib/deviceStatus.js';
 import AppErrorBoundary from './components/AppErrorBoundary.jsx';
+import { Button } from './components/ui/button.jsx';
+import { Badge } from './components/ui/badge.jsx';
+import { LayoutDashboard, QrCode, ScanLine, Users, Clock, FileText, Settings, Shield, LogIn, LogOut, Sun, Moon, ChevronLeft, ChevronRight, Menu, X } from 'lucide-react';
 
 const API_BASE = import.meta.env?.VITE_API_BASE_URL ?? '/api/v1';
 
@@ -55,26 +59,26 @@ const MODULE_META = {
 };
 
 function NavIcon({ id }) {
-  const props = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' };
+  const props = { strokeWidth: 1.75, 'aria-hidden': 'true' };
   switch (id) {
     case 'home':
-      return <svg {...props}><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>;
+      return <LayoutDashboard {...props} />;
     case 'employees':
-      return <svg {...props}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>;
+      return <Users {...props} />;
     case 'qr':
-      return <svg {...props}><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3h-3zM20 14v3h-1M14 20h7v-1" /></svg>;
+      return <QrCode {...props} />;
     case 'kiosk':
-      return <svg {...props}><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><line x1="7" y1="12" x2="17" y2="12" /></svg>;
+      return <ScanLine {...props} />;
     case 'guard':
-      return <svg {...props}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>;
+      return <Shield {...props} />;
     case 'attendance':
-      return <svg {...props}><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>;
+      return <Clock {...props} />;
     case 'reports':
-      return <svg {...props}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="13" y2="17" /></svg>;
+      return <FileText {...props} />;
     case 'administration':
-      return <svg {...props}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>;
+      return <Settings {...props} />;
     default:
-      return <svg {...props}><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><polyline points="10 17 15 12 10 7" /><line x1="15" y1="12" x2="3" y2="12" /></svg>;
+      return <LogIn {...props} />;
   }
 }
 
@@ -92,6 +96,17 @@ export default function App() {
   const [logoutError, setLogoutError] = useState(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [restoring, setRestoring] = useState(() => !getSession());
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('tmc-theme') || 'dark';
+    } catch { return 'dark'; }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    try { localStorage.setItem('tmc-theme', theme); } catch { /* bỏ qua nếu storage bị chặn */ }
+  }, [theme]);
 
   useEffect(() => {
     if (getSession()) {
@@ -105,7 +120,47 @@ export default function App() {
     return () => { active = false; };
   }, []);
   const [now, setNow] = useState(() => Date.now());
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('tmc-sidebar') === 'collapsed'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('tmc-sidebar', collapsed ? 'collapsed' : 'expanded'); } catch { /* bỏ qua */ }
+  }, [collapsed]);
+  // Mobile (<=900px): sidebar là drawer trượt, đóng mặc định.
+  const [mobileNav, setMobileNav] = useState(false);
+  useEffect(() => { setMobileNav(false); }, [hash]);
+  useEffect(() => {
+    if (!mobileNav) return undefined;
+    const onKey = (event) => { if (event.key === 'Escape') setMobileNav(false); };
+    document.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileNav]);
   const session = useSyncExternalStore(subscribeSession, getSession, () => null);
+  const [centralStatus, setCentralStatus] = useState('UNKNOWN');
+
+  // Header không suy diễn ONLINE từ phiên đăng nhập: chỉ health thật của
+  // Central (UP) mới ONLINE, lỗi/không rõ hiện UNKNOWN, DOWN hiện OFFLINE.
+  useEffect(() => {
+    if (!session) { setCentralStatus('UNKNOWN'); return undefined; }
+    let active = true;
+    const check = async () => {
+      try {
+        const response = await fetch('/actuator/health', { cache: 'no-store', credentials: 'same-origin' });
+        const body = await response.json().catch(() => null);
+        if (active) setCentralStatus(centralStatusFromHealth(response.ok, body));
+      } catch {
+        if (active) setCentralStatus('UNKNOWN');
+      }
+    };
+    check();
+    const timer = setInterval(check, 30_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [session?.actor?.userId]);
   const route = routeFromHash(hash);
 
   useEffect(() => {
@@ -124,8 +179,23 @@ export default function App() {
     document.title = `${route?.title || 'Không tìm thấy'} · TMC`;
   }, [route]);
 
+  // Đã đăng nhập mà vào #/login thì chuyển thẳng về Tổng quan.
+  useEffect(() => {
+    if (session && route?.id === 'login') window.location.hash = '/home';
+  }, [session, route?.id]);
+
   const ActivePage = route && components[route.id];
   const showStandaloneLogin = !session && route?.id !== 'kiosk';
+
+  if (session && route?.id === 'login') {
+    return (
+      <main id="content" className="login-standalone" tabIndex={-1}>
+        <div className="ops-empty session-restoring" aria-busy="true">
+          <p>Đã đăng nhập — đang chuyển về Tổng quan…</p>
+        </div>
+      </main>
+    );
+  }
 
   async function signOut() {
     setLoggingOut(true);
@@ -143,7 +213,9 @@ export default function App() {
   if (restoring && !session && route?.id !== 'kiosk') {
     return (
       <main id="content" className="login-standalone" tabIndex={-1}>
-        <div className="ops-empty" aria-busy="true">
+        <div className="ops-empty session-restoring" aria-busy="true">
+          <img src="/brand/tmc-mark.svg" alt="" width="44" height="44" />
+          <span className="session-spinner" aria-hidden="true" />
           <p>Đang khôi phục phiên làm việc…</p>
         </div>
       </main>
@@ -168,7 +240,7 @@ export default function App() {
   }
 
   return (
-    <div className="layout">
+    <div className={`layout${collapsed ? ' layout--collapsed' : ''}${mobileNav ? ' layout--mobile-open' : ''}`}>
       <a
         className="skip-link"
         href="#content"
@@ -180,7 +252,15 @@ export default function App() {
         Đến nội dung chính
       </a>
 
-      <aside className="sidebar">
+      <button
+        type="button"
+        className="mobile-nav-backdrop"
+        aria-label="Đóng thanh điều hướng"
+        tabIndex={mobileNav ? 0 : -1}
+        onClick={() => setMobileNav(false)}
+      />
+
+      <aside className="sidebar" id="tmc-sidebar">
         <a className="brand" href="#/home">
           <img
             src="/brand/tmc-mark.svg"
@@ -194,20 +274,47 @@ export default function App() {
             <span>Kiểm soát cổng &amp; Chấm công</span>
           </span>
         </a>
+        <Button
+          type="button"
+          variant="ghost"
+          className="sidebar-collapse"
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
+          title={collapsed ? 'Mở rộng' : 'Thu gọn'}
+        >
+          {collapsed ? <ChevronRight strokeWidth={2} aria-hidden="true" /> : <ChevronLeft strokeWidth={2} aria-hidden="true" />}
+        </Button>
 
         <nav aria-label="Các chức năng">
-          {routes
-            .filter((item) => (item.id !== 'login' || !session) && canAccess(item, session))
-            .map((item) => (
-              <a
-                key={item.id}
-                href={`#/${item.id}`}
-                aria-current={route?.id === item.id ? 'page' : undefined}
-              >
-                <NavIcon id={item.id} />
-                <span>{item.title}</span>
-              </a>
-            ))}
+          {[
+            { label: 'Vận hành', ids: ['home', 'kiosk', 'guard', 'qr'] },
+            { label: 'Dữ liệu', ids: ['employees', 'attendance', 'reports'] },
+            { label: 'Hệ thống', ids: ['administration', 'login'] },
+          ].map((group) => {
+            const items = routes.filter(
+              (item) => group.ids.includes(item.id)
+                && (item.id !== 'login' || !session)
+                && canAccess(item, session),
+            );
+            if (!items.length) return null;
+            return (
+              <div className="nav-group" key={group.label}>
+                <p className="sidebar-section-label" aria-hidden="true">{group.label}</p>
+                {items.map((item) => (
+                  <a
+                    key={item.id}
+                    href={`#/${item.id}`}
+                    aria-current={route?.id === item.id ? 'page' : undefined}
+                    title={item.title}
+                    onClick={() => setMobileNav(false)}
+                  >
+                    <NavIcon id={item.id} />
+                    <span>{item.title}</span>
+                  </a>
+                ))}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="session">
@@ -222,26 +329,67 @@ export default function App() {
             )}
           </div>
           {session ? (
-            <button onClick={signOut} disabled={loggingOut}>
+            <Button variant="outline" onClick={signOut} disabled={loggingOut}>
+              <LogOut size={16} aria-hidden="true" />
               {loggingOut ? 'Đang đăng xuất…' : 'Đăng xuất'}
-            </button>
+            </Button>
           ) : (
-            <button onClick={() => { window.location.hash = '/login'; }}>
+            <Button variant="outline" onClick={() => { window.location.hash = '/login'; }}>
+              <LogIn size={16} aria-hidden="true" />
               Đăng nhập
-            </button>
+            </Button>
           )}
         </div>
       </aside>
 
       <main id="content" tabIndex={-1}>
         <header className="topbar">
-          <h1>{route?.title || 'Không tìm thấy trang'}</h1>
+          <button
+            type="button"
+            className="mobile-menu-btn"
+            aria-label={mobileNav ? 'Đóng thanh điều hướng' : 'Mở thanh điều hướng'}
+            aria-expanded={mobileNav}
+            aria-controls="tmc-sidebar"
+            onClick={() => setMobileNav(!mobileNav)}
+          >
+            {mobileNav ? <X strokeWidth={2} aria-hidden="true" /> : <Menu strokeWidth={2} aria-hidden="true" />}
+          </button>
+          <div className="topbar-title">
+            <span className="breadcrumb-root">TMC</span>
+            <span className="breadcrumb-sep" aria-hidden="true">/</span>
+            <h1>{route?.title || 'Không tìm thấy trang'}</h1>
+            <span className="topbar-live-dot" aria-hidden="true" title={centralStatus === 'ONLINE' ? 'Central đang hoạt động' : 'Chưa xác nhận được trạng thái Central'} />
+            <Badge variant={!session ? 'secondary' : centralStatus === 'ONLINE' ? 'signal' : centralStatus === 'OFFLINE' ? 'destructive' : 'warning'} className={`ops-status ops-status--${!session ? 'guest' : centralStatus.toLowerCase()}`}>
+              {!session ? 'GUEST MODE' : centralStatus === 'ONLINE' ? 'CENTRAL ONLINE' : centralStatus === 'OFFLINE' ? 'CENTRAL OFFLINE' : 'CENTRAL KHÔNG RÕ'}
+            </Badge>
+          </div>
+          <div className="ops-clock" aria-label="Đồng hồ hệ thống">
+            <span className="ops-clock-time">{new Date(now).toLocaleTimeString('vi-VN', { hour12: false })}</span>
+            <span className="ops-clock-date">{new Date(now).toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}</span>
+          </div>
+          <div className="topbar-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              className="theme-toggle"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+              title={theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối'}
+            >
+              {theme === 'dark' ? (
+                <Sun strokeWidth={1.8} aria-hidden="true" />
+              ) : (
+                <Moon strokeWidth={1.8} aria-hidden="true" />
+              )}
+              <span>{theme === 'dark' ? 'Sáng' : 'Tối'}</span>
+            </Button>
           <div className="account-badge">
             <span className="avatar">{session ? (session.actor.roles?.[0]?.slice(0, 2) || 'TV') : 'KH'}</span>
             <div>
               <strong>{session ? `Phạm vi: ${session.actor.scope}` : 'Khách'}</strong>
               <small>{session ? session.actor.roles.join(' · ') : 'Chưa đăng nhập'}</small>
             </div>
+          </div>
           </div>
         </header>
 

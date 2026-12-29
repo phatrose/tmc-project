@@ -8,6 +8,6 @@ public final class ReportingException extends RuntimeException {
     public int status() { return status; }
     public boolean retryable() { return status>=500||status==429; }
     public static ReportingException unavailable(String name) {
-        return new ReportingException("DEPENDENCY_UNAVAILABLE", "Chưa có adapter " + name, 503);
+        return new ReportingException("DEPENDENCY_UNAVAILABLE", "Dịch vụ báo cáo tạm thời không khả dụng", 503);
     }
 }

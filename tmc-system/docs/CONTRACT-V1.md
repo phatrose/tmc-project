@@ -19,13 +19,13 @@ Thứ tự: (1) tạo DTO/interface + fixture theo v1; (2) các bên rà chữ k
 ## 2. Quy ước dữ liệu và HTTP
 
 - Central `/api/v1`; Edge LAN `/edge/v1`; HR mock `/hr/v1`. Base URL cấu hình theo môi trường. Dùng HTTPS, JSON UTF-8, camelCase; enum UPPER_SNAKE_CASE.
-- Object response trả trực tiếp, không bọc `data`. Danh sách: `Page<T>={items:T[],page:int,size:int,totalElements:int}`; page bắt đầu 0, size mặc định 20, tối đa 100. Sắp theo id tăng dần, riêng event/audit theo occurredAt giảm dần rồi id giảm dần.
+- Object response trả trực tiếp, không bọc `data`. Danh sách: `Page<T>={items:T[],page:int,size:int,totalElements:int,totalPages:int}`; page bắt đầu 0, size mặc định 20, tối đa 100. `page<0` hoặc `size` ngoài 1–100 trả 400 nêu field (không clamp âm thầm); page hợp lệ vượt dữ liệu (kể cả cực lớn) trả 200 `items:[]` với totalElements/totalPages đúng, không tràn offset. Sắp theo id tăng dần, riêng event/audit theo occurredAt giảm dần rồi id giảm dần.
 - ID wire là chuỗi UUID chữ thường. `eventId` dùng UUIDv7; tài nguyên, batch, scan, command và correlation ID dùng UUIDv4. `employeeCode` là mã nghiệp vụ, không thay employeeId.
 - Instant wire là UTC ISO 8601 đúng milliseconds, ví dụ `2026-11-17T02:00:00.000Z`. Ngày công `YYYY-MM-DD`, kỳ `YYYY-MM`, giờ ca `HH:mm:ss`, timezone IANA mặc định `Asia/Ho_Chi_Minh`. NumericDate trong JWT dùng giây.
 - sequence/revision/cursor là JSON integer trong [0,9007199254740991]. Sequence event bắt đầu 1, tăng bền vững theo edgeId; restart không reset. Mất DB không được dùng lại edgeId với sequence từ đầu, phải reprovision.
 - `schemaVersion` event v1 chốt là integer `1`, không phải string `1.0`. Phiên bản tài liệu và wire version là hai khái niệm riêng.
 - Ký hiệu `?` trong tài liệu là nullable; response có field với null. Request create phải gửi trường nullable với null nếu không dùng. Mảng rỗng là `[]`. Các field khác bắt buộc, không null. Trừ ghi rõ khác, string không rỗng.
-- Request không được tự quyết actor/role/scope/receivedAt/trạng thái duyệt. Server lấy từ danh tính tin cậy. Unknown request field bị 400; consumer bỏ qua response field chưa dùng để hỗ trợ bổ sung tương thích.
+- Request không được tự quyết actor/role/scope/receivedAt/trạng thái duyệt. Server lấy từ danh tính tin cậy. Unknown request field và unknown query parameter bị 400 nêu tên field/param; thiếu field bắt buộc trả 400 liệt kê field thiếu; UUID/thời gian sai định dạng trả 400 nêu field. `Accept` không chấp nhận JSON (vd `text/html`) trả 406 JSON, không trả 401/500 giả. Consumer bỏ qua response field chưa dùng để hỗ trợ bổ sung tương thích.
 - `X-Request-Id` là UUIDv4, server tạo nếu client không gửi, response echo. Không dùng token/password làm correlation; không log secret hoặc toàn bộ JWS.
 - GET/PUT trả 200, POST tạo resource 201, job async 202, logout 204; bảng endpoint có thể chỉ rõ ngoại lệ. Lỗi dùng ApiError dưới đây.
 - PUT gửi toàn bộ field editable và version hiện tại; version sai trả 409, thành công tăng 1. Create khởi tạo version=1. V1 không dùng PATCH.
@@ -92,8 +92,9 @@ Các path đều cộng base `/api/v1`. Bearer/scope bắt buộc trừ API dàn
 | GET `/employees/{id}` | — | Employee; SELF hoặc HR trong scope |
 | PUT `/employees/{id}` | EmployeeWrite + version | Employee; employee.manage |
 | POST `/employees/imports` | `{records:EmployeeImport[]}` tối đa 100 | 200 `{results:[{employeeCode,status:"CREATED"|"UPDATED"|"UNCHANGED"|"REJECTED",code:string?}]}`; employee.manage |
-| GET `/employees/{id}/access-policy` | — | EmployeePolicy; SELF hoặc access-policy.manage |
-| PUT `/employees/{id}/access-policy` | `{assignments:Assignment[],version}` | EmployeePolicy; access-policy.manage |
+| GET `/employees/{id}/access-policy` (alias `/admin/employees/{id}/access-policy`; {id} = UUID hoặc employeeCode) | — | EmployeePolicy (chưa gán: assignments=[], version=1); SELF hoặc access-policy.manage |
+| PUT `/employees/{id}/access-policy` (alias như GET) | `{assignments:Assignment[],version}` | EmployeePolicy; access-policy.manage; gateId/shiftId phải thuộc danh mục active cùng nhà máy nhân viên, lạ/sai nhà máy = 400 |
+| DELETE `/employees/{id}/access-policy?version=` (alias như GET) | version tùy chọn | Xóa toàn bộ gán ca/cổng, trả EmployeePolicy rỗng version+1; access-policy.manage |
 | GET/POST `/departments`, GET/PUT `/departments/{id}` | GET page,size,factoryId?; write `{factoryId,name}` + version khi PUT | Page<Department>/Department; đọc theo scope, ghi employee.manage |
 | GET `/accounts` | page,size | Page<Account>; system.manage |
 | POST `/accounts` | `{username,employeeId:UUID?,roles:Role[],factoryIds:UUID[],departmentIds:UUID[],scope,initialPassword}` | 201 Account; system.manage |
@@ -221,14 +222,14 @@ BootstrapResponse = `{mode:"FULL"|"DELTA",baseRevision:int,revision:int,generate
 
 | API Central | Input/filter | Output / quyền |
 |---|---|---|
-| GET `/attendance/events` | employeeId?,factoryId?,from?,to?,page,size | Page<AttendanceEventView>; SELF/department/factory scope |
-| GET `/attendance/records` | employeeId?,factoryId?,from,to (LocalDate),page,size | Page<DailyAttendance> |
+| GET `/attendance/events` | employeeId?,factoryId?,from?,to?,page,size | Page<AttendanceEventView>; [from,to), thiếu from/to mặc định 7 ngày gần nhất và cửa sổ hiệu lực trả ở header X-Attendance-Window-From / X-Attendance-Window-To-Exclusive / X-Attendance-Window-Defaulted |
+| GET `/attendance/records` | employeeId?,factoryId?,from,to (LocalDate),page,size | Page<DailyAttendance>; [from,to), riêng from == to = xem đúng 1 ngày đó; header X-Attendance-Records-To-Exclusive cho biết mốc loại trừ hiệu lực |
 | GET `/attendance/presence` | factoryId | `{asOf,coverage:"CENTRAL_SYNCED",items:[{employeeId,lastDirection,lastOccurredAt}],offlineEdgeIds:UUID[]}`; Guard/HR scope |
 | POST `/attendance/adjustments` | `{eventId,proposedOccurredAt:Instant?,proposedDirection:"IN"|"OUT"|null,reason}` | 201 Adjustment; SELF hoặc HR scope |
 | GET `/attendance/adjustments` | employeeId?,state?,page,size | Page<Adjustment>; SELF/HR, Auditor đọc lịch sử theo scope |
 | POST `/attendance/adjustments/{id}/decision` | `{decision:"APPROVE"|"REJECT",reason,version}` | Adjustment; attendance.approve và khác người tạo |
 | GET `/reports/attendance` | factoryId,from,to (LocalDate),employeeId?,page,size | Page<DailyAttendance>; report.read trong scope |
-| GET `/reports/dashboard` | factoryId,date | `{asOf,expectedCount,presentCount,absentCount,anomalyCount,offlineEdgeIds:UUID[]}`; report.read |
+| GET `/reports/dashboard` | factoryId,date | `{asOf,expectedCount,presentCount,absentCount,anomalyCount,offlineEdgeIds:UUID[],activeCount,unscheduledCount}`; expectedCount = active có ca/policy hiệu lực hôm nay, activeCount = tổng active trong scope, unscheduledCount = active chưa gán ca/policy; report.read |
 | POST `/reports/exports` | `{factoryId,period,format:"CSV"|"XLSX"|"PDF"}` | 202 ReportExport; report.export |
 | GET `/reports/exports/{id}` | — | ReportExport; chủ tạo hoặc HR có quyền export, cùng scope |
 | GET `/reports/exports/{id}/file` | — | 200 binary đúng MIME khi READY, 409 chưa sẵn sàng; cùng quyền như đọc job |

@@ -39,7 +39,7 @@ class ReportExportsPostgresIT extends ReportingIntegrationFixture {
     @Test void attendanceAndDashboardFilterDepartmentBeforeCounting(){
         night();employee(id(8),id(9));
         row(id(8),null,30,List.of("MISSING_OUT"));
-        var supervisor=actor(id(12),null,List.of(Role.SUPERVISOR),List.of("report.read"),List.of(FACTORY),List.of(DEPARTMENT),"DEPARTMENT");
+        var supervisor=actor(id(12),null,List.of(Role.SUPERVISOR),List.of("report.read","attendance.read"),List.of(FACTORY),List.of(DEPARTMENT),"DEPARTMENT");
         var rows=reports.dailyRecords(supervisor,new AttendanceFilter(FACTORY,null,LocalDate.of(2026,10,31),LocalDate.of(2026,11,1),0,20));
         assertThat(rows.totalElements()).isEqualTo(1);assertThat(rows.items()).extracting(row->row.employeeId()).containsExactly(EMPLOYEE);
         var value=dashboard.dashboard(supervisor,FACTORY,LocalDate.of(2026,10,31));

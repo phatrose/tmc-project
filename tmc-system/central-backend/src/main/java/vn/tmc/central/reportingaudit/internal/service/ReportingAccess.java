@@ -38,7 +38,20 @@ public final class ReportingAccess {
         if (source == null) throw ReportingException.unavailable("EmployeeSource");
         EmployeeInfo employee;
         try { employee = source.getEmployee(actor, employeeId.toString()); }
-        catch (RuntimeException failure) { throw ReportingException.unavailable("phạm vi nhân viên"); }
+        catch (SecurityException denied) {
+            throw new ReportingException("FORBIDDEN", "Không có quyền đọc nhân viên trong phạm vi này", 403);
+        }
+        catch (RuntimeException failure) {
+            // Module nhân viên ném Forbidden/AccessDenied (internal, không
+            // import được ở đây vì ranh giới module): vẫn là từ chối quyền
+            // -> 403 sạch, không phải lỗi hạ tầng 503/500.
+            String type = failure.getClass().getSimpleName();
+            if (type.equals("EmployeeNotFoundException"))
+                throw new ReportingException("NOT_FOUND", "Không tìm thấy tài nguyên", 404);
+            if (type.equals("ForbiddenException") || type.equals("AccessDeniedException"))
+                throw new ReportingException("FORBIDDEN", "Không có quyền đọc nhân viên trong phạm vi này", 403);
+            throw ReportingException.unavailable("phạm vi nhân viên");
+        }
         if (employee == null || !employeeId.toString().equals(employee.id())
                 || !factoryId.toString().equals(employee.factoryId()))
             throw ReportingException.unavailable("phạm vi nhân viên");

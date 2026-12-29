@@ -17,10 +17,10 @@ public final class InMemoryGateRepository implements GateRepository {
 
     public InMemoryGateRepository() {
         // Seed dữ liệu cổng cho 2 nhà máy Bình Dương và Long An theo §1.2
-        save(new Gate("GATE-BD-01", "FACTORY-BD", "EDGE-BD-01", "Cổng chính 1 - Vào", "IN", "TURNSTILE-BD-01-IN", "ACTIVE"));
-        save(new Gate("GATE-BD-02", "FACTORY-BD", "EDGE-BD-01", "Cổng chính 2 - Ra", "OUT", "TURNSTILE-BD-02-OUT", "ACTIVE"));
-        save(new Gate("GATE-LA-01", "FACTORY-LA", "EDGE-LA-01", "Cổng xưởng A - Vào", "IN", "TURNSTILE-LA-01-IN", "ACTIVE"));
-        save(new Gate("GATE-LA-02", "FACTORY-LA", "EDGE-LA-01", "Cổng xưởng A - Ra", "OUT", "TURNSTILE-LA-02-OUT", "ACTIVE"));
+        save(new Gate("00000000-0000-4000-8000-000000000012", "00000000-0000-4000-8000-000000000023", "00000000-0000-4000-8000-0000000000e2", "Cổng chính 1 - Vào", "IN", "TURNSTILE-BD-01-IN", "ACTIVE"));
+        save(new Gate("00000000-0000-4000-8000-000000000013", "00000000-0000-4000-8000-000000000023", "00000000-0000-4000-8000-0000000000e2", "Cổng chính 2 - Ra", "OUT", "TURNSTILE-BD-02-OUT", "ACTIVE"));
+        save(new Gate("00000000-0000-4000-8000-000000000014", "00000000-0000-4000-8000-000000000024", "00000000-0000-4000-8000-0000000000e3", "Cổng xưởng A - Vào", "IN", "TURNSTILE-LA-01-IN", "ACTIVE"));
+        save(new Gate("00000000-0000-4000-8000-000000000015", "00000000-0000-4000-8000-000000000024", "00000000-0000-4000-8000-0000000000e3", "Cổng xưởng A - Ra", "OUT", "TURNSTILE-LA-02-OUT", "ACTIVE"));
     }
 
     @Override

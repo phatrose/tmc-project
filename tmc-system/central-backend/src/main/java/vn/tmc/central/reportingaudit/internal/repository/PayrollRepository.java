@@ -25,4 +25,6 @@ public interface PayrollRepository {
     boolean deadlineAlert(UUID factory,YearMonth period,int version,Instant now);
     UUID systemIdentity();
     Optional<YearMonth> firstPeriod(UUID factory);
+    /** Các kỳ trước {@code period} đã CLOSED, để kiểm tra chốt đúng thứ tự. */
+    java.util.List<YearMonth> closedPeriodsBefore(UUID factory,YearMonth period);
 }

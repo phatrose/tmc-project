@@ -13,6 +13,7 @@ import vn.tmc.contracts.Page;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -72,7 +73,16 @@ public final class AttendanceController {
             @RequestParam(value = "size", defaultValue = "20") int size
     ) {
         ActorContext context = resolveActor();
-        return ResponseEntity.ok(queryService.queryEvents(context, employeeId, factoryId, from, to, page, size));
+        // Cửa sổ mặc định KHÔNG còn ẩn: thiếu from/to thì [to-7ngày, to) với
+        // to=now, và cửa sổ hiệu lực luôn trả trong header để UI hiển thị rõ.
+        boolean defaulted = from == null || to == null;
+        Instant effectiveTo = to != null ? to : Instant.now();
+        Instant effectiveFrom = from != null ? from : effectiveTo.minus(7, ChronoUnit.DAYS);
+        return ResponseEntity.ok()
+                .header("X-Attendance-Window-From", effectiveFrom.toString())
+                .header("X-Attendance-Window-To-Exclusive", effectiveTo.toString())
+                .header("X-Attendance-Window-Defaulted", Boolean.toString(defaulted))
+                .body(queryService.queryEvents(context, employeeId, factoryId, effectiveFrom, effectiveTo, page, size));
     }
 
     @GetMapping(value = {"/records", "/daily"})
@@ -85,18 +95,24 @@ public final class AttendanceController {
             @RequestParam(value = "size", defaultValue = "20") int size
     ) {
         ActorContext context = resolveActor();
-        AttendanceFilter filter = new AttendanceFilter(factoryId, employeeId, from, to, page, size);
-        return ResponseEntity.ok(queryService.dailyRecords(context, filter));
+        // Ngữ nghĩa HTTP: [from, to); riêng from == to nghĩa là xem đúng 1 ngày đó
+        // (nội bộ vẫn nửa mở nên chuyển thành [from, from+1)). from > to là lỗi 400.
+        if (from.isAfter(to)) {
+            throw new IllegalArgumentException("from: phải nhỏ hơn hoặc bằng to (from == to là xem 1 ngày).");
+        }
+        LocalDate effectiveTo = from.equals(to) ? to.plusDays(1) : to;
+        AttendanceFilter filter = new AttendanceFilter(factoryId, employeeId, from, effectiveTo, page, size);
+        return ResponseEntity.ok()
+                .header("X-Attendance-Records-From", from.toString())
+                .header("X-Attendance-Records-To-Exclusive", effectiveTo.toString())
+                .header("X-Attendance-Records-Single-Day", Boolean.toString(from.equals(to)))
+                .body(queryService.dailyRecords(context, filter));
     }
 
     @GetMapping("/presence")
     public ResponseEntity<PresenceView> getPresence(@RequestParam("factoryId") UUID factoryId) {
         ActorContext context = resolveActor();
-        if (!ActorContext.SCOPE_GLOBAL.equals(context.scope())
-                && (context.factoryIds().isEmpty() || !context.factoryIds().contains(factoryId.toString()))) {
-            throw new SecurityException("Không có quyền xem hiện diện của nhà máy ngoài phạm vi được gán.");
-        }
-        return ResponseEntity.ok(queryService.getPresence(factoryId));
+        return ResponseEntity.ok(queryService.getPresence(context, factoryId));
     }
 
     @PostMapping("/adjustments")
@@ -155,61 +171,16 @@ public final class AttendanceController {
     @GetMapping("/view/{employeeId}")
     public ResponseEntity<AttendanceView> findAttendance(@PathVariable("employeeId") String employeeId) {
         ActorContext context = resolveActor();
-        enforceLegacyReadScope(context, employeeId, null);
-        return ResponseEntity.ok(queryService.findAttendance(employeeId));
+        return ResponseEntity.ok(queryService.findAttendance(context, employeeId));
     }
 
     @GetMapping("/summary")
     public ResponseEntity<MonthlyAttendanceSummaryView> getMonthlySummary(
             @RequestParam("employeeId") String employeeId,
             @RequestParam("period") String periodStr,
-            @RequestParam(value = "factoryId", defaultValue = "F01") String factoryId
+            @RequestParam(value = "factoryId", required = false) String factoryId
     ) {
         ActorContext context = resolveActor();
-        enforceLegacyReadScope(context, employeeId, factoryId);
-        return ResponseEntity.ok(queryService.getMonthlySummary(employeeId, YearMonth.parse(periodStr), factoryId));
-    }
-
-    @PostMapping("/adjustments/legacy-request")
-    public ResponseEntity<AttendanceAdjustmentView> requestAdjustmentLegacy(@RequestBody AdjustmentRequestCommand command) {
-        resolveActor();
-        if (adjustmentService == null) return ResponseEntity.badRequest().build();
-        return ResponseEntity.status(HttpStatus.CREATED).body(adjustmentService.requestAdjustment(command));
-    }
-
-    @PostMapping("/adjustments/legacy-review")
-    public ResponseEntity<AttendanceAdjustmentView> reviewAdjustmentLegacy(@RequestBody AdjustmentReviewCommand command) {
-        resolveActor();
-        if (adjustmentService == null) return ResponseEntity.badRequest().build();
-        return ResponseEntity.ok(adjustmentService.reviewAdjustment(command));
-    }
-
-    private static void enforceLegacyReadScope(ActorContext context, String employeeId, String factoryId) {
-        if (context == null || context.scope() == null || context.scope().isBlank()) {
-            throw new SecurityException("Thiếu ngữ cảnh phân quyền.");
-        }
-        if (ActorContext.SCOPE_GLOBAL.equals(context.scope())) {
-            return;
-        }
-        if (ActorContext.SCOPE_SELF.equals(context.scope())) {
-            if (context.employeeId() == null || !employeeId.equals(context.employeeId())) {
-                throw new SecurityException("Tài khoản SELF chỉ được xem dữ liệu của chính mình.");
-            }
-            return;
-        }
-        if (ActorContext.SCOPE_FACTORY.equals(context.scope())) {
-            if (context.factoryIds().isEmpty()
-                    || (factoryId != null && !context.factoryIds().contains(factoryId))) {
-                throw new SecurityException("Không có quyền xem dữ liệu nhà máy ngoài phạm vi được gán.");
-            }
-            return;
-        }
-        if (ActorContext.SCOPE_DEPARTMENT.equals(context.scope())) {
-            if (context.departmentIds().isEmpty()) {
-                throw new SecurityException("Tài khoản DEPARTMENT chưa được gán phòng ban.");
-            }
-            return;
-        }
-        throw new SecurityException("Phạm vi phân quyền không hợp lệ.");
+        return ResponseEntity.ok(queryService.getMonthlySummary(context, employeeId, YearMonth.parse(periodStr), factoryId));
     }
 }

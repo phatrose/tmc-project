@@ -66,8 +66,8 @@ class HrReceiptValidatorTest {
         String json = mapper().writeValueAsString(new Receipt(id(1), CHECKSUM, 2, 2, List.of()));
         assertThat(mapper().readValue(json.replace("}", ",\"extra\":true}"), Receipt.class).receivedCount()).isEqualTo(2);
         assertThatThrownBy(() -> mapper().readValue(json.replace("\"receivedCount\":2,", ""), Receipt.class))
-                .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class);
+                .isInstanceOf(tools.jackson.databind.DatabindException.class);
         assertThatThrownBy(() -> mapper().readValue(json.replace("\"acceptedCount\":2", "\"acceptedCount\":null"), Receipt.class))
-                .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class);
+                .isInstanceOf(tools.jackson.databind.DatabindException.class);
     }
 }

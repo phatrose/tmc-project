@@ -24,10 +24,36 @@ test('routes resolve back/forward hashes and fail closed for unknown paths', () 
   assert.equal(routeFromHash('#/missing'), null);
   assert.equal(canAccess(routes.find(r => r.id === 'employees'), null), false);
 });
-test('Auditor mutation restrictions override extra permissions', () => {
+test('Auditor vào Quản trị/Vận hành cổng ở chế độ chỉ-xem, nút ghi bị disable trong trang', () => {
   const session = sample(); session.actor.roles = ['AUDITOR', 'ADMIN'];
   session.actor.permissions = ['system.manage', 'gate.override', 'audit.read'];
-  assert.equal(canAccess(routes.find(r => r.id === 'administration'), session), false);
-  assert.equal(canAccess(routes.find(r => r.id === 'guard'), session), false);
+  assert.equal(canAccess(routes.find(r => r.id === 'administration'), session), true);
+  assert.equal(canAccess(routes.find(r => r.id === 'guard'), session), true);
   assert.equal(canAccess(routes.find(r => r.id === 'reports'), session), true);
+  const pure = sample(); pure.actor.roles = ['AUDITOR']; pure.actor.permissions = ['audit.read'];
+  assert.equal(canAccess(routes.find(r => r.id === 'administration'), pure), true);
+  assert.equal(canAccess(routes.find(r => r.id === 'guard'), pure), true);
+});
+
+test('QC vòng 2 QR: EXECUTIVE/AUDITOR không vào trang QR, EMPLOYEE có employee.self được vào', () => {
+  const qr = routes.find(r => r.id === 'qr');
+  const exec = sample(); exec.actor.roles = ['EXECUTIVE']; exec.actor.permissions = ['report.read'];
+  assert.equal(canAccess(qr, exec), false);
+  const auditor = sample(); auditor.actor.roles = ['AUDITOR']; auditor.actor.permissions = ['audit.read'];
+  assert.equal(canAccess(qr, auditor), false);
+  const emp = sample(); emp.actor.permissions = ['employee.self'];
+  assert.equal(canAccess(qr, emp), true);
+});
+
+test('ADMIN thấy Chấm công, Vận hành cổng (gate.read) và Báo cáo công (report.read)', () => {
+  const admin = sample();
+  admin.actor.roles = ['ADMIN'];
+  admin.actor.permissions = ['system.manage', 'attendance.read', 'gate.read', 'report.read', 'audit.read'];
+  for (const id of ['attendance', 'guard', 'reports']) {
+    assert.equal(canAccess(routes.find(r => r.id === id), admin), true, id);
+  }
+  // Vai trò khác không bị nới: EMPLOYEE không có gate.read/report.read vẫn bị chặn.
+  const emp = sample(); emp.actor.permissions = ['employee.self'];
+  assert.equal(canAccess(routes.find(r => r.id === 'guard'), emp), false);
+  assert.equal(canAccess(routes.find(r => r.id === 'reports'), emp), false);
 });

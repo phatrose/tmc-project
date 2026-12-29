@@ -1,7 +1,7 @@
 package vn.tmc.central.qrsecurity.internal.key;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.module.SimpleModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +36,7 @@ import vn.tmc.contracts.QrKeySetEntry;
  */
 public final class FileBackedSigningKeyProvider implements QrSigningKeyProvider {
 
-    private static final ObjectMapper JSON = new ObjectMapper().registerModule(new JavaTimeModule());
+    private static final ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private static final long ROTATION_LIFETIME_DAYS = 90L;
 
     public record StoredKey(
@@ -108,10 +108,13 @@ public final class FileBackedSigningKeyProvider implements QrSigningKeyProvider 
 
     private synchronized void loadOrInitialize() {
         if (Files.exists(keystorePath)) {
+            vn.tmc.contracts.KeystoreFile.tighten(keystorePath);
+            Path parentDir = keystorePath.toAbsolutePath().getParent();
+            if (parentDir != null) vn.tmc.contracts.KeystoreFile.tightenDir(parentDir);
             try {
                 StoredKeyring ring = JSON.readValue(keystorePath.toFile(), StoredKeyring.class);
                 if (ring == null || ring.keys() == null || ring.keys().isEmpty()) {
-                    throw new IllegalStateException("Keystore QR rỗng hoặc hỏng: " + keystorePath);
+                    throw new IllegalStateException("Keystore QR rỗng hoặc hỏng.");
                 }
                 List<QrSigningKeyHandle> loaded = new ArrayList<>();
                 for (StoredKey sk : ring.keys()) {
@@ -121,7 +124,7 @@ public final class FileBackedSigningKeyProvider implements QrSigningKeyProvider 
                 this.keySetVersion = ring.keySetVersion();
                 return;
             } catch (Exception e) {
-                throw new IllegalStateException("Không thể nạp khóa ký QR từ " + keystorePath, e);
+                throw new IllegalStateException("Không thể nạp khóa ký QR.", e);
             }
         }
         QrSigningKeyHandle initial = generateKeyHandle(clock.instant());
@@ -133,30 +136,13 @@ public final class FileBackedSigningKeyProvider implements QrSigningKeyProvider 
 
     private void persistAtomically(List<QrSigningKeyHandle> handles, long version) {
         try {
-            Path parent = keystorePath.toAbsolutePath().getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
             List<StoredKey> serialized = handles.stream().map(FileBackedSigningKeyProvider::encode).toList();
             StoredKeyring ring = new StoredKeyring(version, serialized);
-            Path tmp = keystorePath.resolveSibling(keystorePath.getFileName() + ".tmp." + UUID.randomUUID());
-            JSON.writerWithDefaultPrettyPrinter().writeValue(tmp.toFile(), ring);
-            try {
-                Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"));
-            } catch (UnsupportedOperationException ignored) {
-                // Windows NTFS: áp dụng quyền owner-only qua java.io.File API
-                tmp.toFile().setReadable(false, false);
-                tmp.toFile().setReadable(true, true);
-                tmp.toFile().setWritable(false, false);
-                tmp.toFile().setWritable(true, true);
-            }
-            try {
-                Files.move(tmp, keystorePath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException atomicUnsupported) {
-                Files.move(tmp, keystorePath, StandardCopyOption.REPLACE_EXISTING);
-            }
+            // Mục 8: ghi nguyên tử, file 0600 ngay từ lúc tạo, thư mục 0700.
+            vn.tmc.contracts.KeystoreFile.writeAtomically(keystorePath,
+                    JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(ring));
         } catch (IOException e) {
-            throw new IllegalStateException("Không thể ghi keystore QR bền vững tại " + keystorePath, e);
+            throw new IllegalStateException("Không thể ghi keystore QR bền vững.", e);
         }
     }
 

@@ -1,21 +1,21 @@
 package vn.tmc.edge.edgesync.infrastructure;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectReader;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.cfg.CoercionAction;
-import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.databind.type.LogicalType;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectReader;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.cfg.CoercionAction;
+import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.type.LogicalType;
+import tools.jackson.databind.module.SimpleModule;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -26,25 +26,26 @@ import java.time.format.DateTimeParseException;
 final class WireJson {
     private static final DateTimeFormatter INSTANT_FORMAT = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
     private static final ObjectMapper MAPPER = JsonMapper.builder()
-            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .enable(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
-            .enable(DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
+            .enable(tools.jackson.databind.cfg.EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .withCoercionConfig(LogicalType.Textual, config -> config
                     .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
                     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
                     .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
-            .addModule(new JavaTimeModule().addSerializer(Instant.class, new JsonSerializer<>() {
+            .addModule(new SimpleModule().addSerializer(Instant.class, new ValueSerializer<>() {
                 @Override
-                public void serialize(Instant value, JsonGenerator generator, SerializerProvider provider) throws IOException {
+                public void serialize(Instant value, JsonGenerator generator, SerializationContext provider) {
                     generator.writeString(INSTANT_FORMAT.format(value));
                 }
-            }).addDeserializer(Instant.class, new JsonDeserializer<>() {
+            }).addDeserializer(Instant.class, new ValueDeserializer<>() {
                 @Override
-                public Instant deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+                public Instant deserialize(JsonParser parser, DeserializationContext context) {
                     if (!parser.hasToken(JsonToken.VALUE_STRING)) {
                         return context.reportInputMismatch(Instant.class, "Expected a UTC millisecond timestamp");
                     }
@@ -65,8 +66,14 @@ final class WireJson {
 
     private WireJson() {}
 
+    // Jackson 3 ném ngoại lệ unchecked; giữ hợp đồng IOException của edge
+    // để mọi caller fail-closed hiện có (catch IOException) vẫn đúng.
     static byte[] write(Object value) throws IOException {
-        return MAPPER.writeValueAsBytes(value);
+        try {
+            return MAPPER.writeValueAsBytes(value);
+        } catch (tools.jackson.core.JacksonException failure) {
+            throw new IOException("JSON encode failed", failure);
+        }
     }
 
     static <T> T read(byte[] body, Class<T> type) throws IOException {
@@ -74,10 +81,18 @@ final class WireJson {
     }
 
     static <T> T readStrict(byte[] body, Class<T> type) throws IOException {
-        return MAPPER.readValue(body, type);
+        try {
+            return MAPPER.readValue(body, type);
+        } catch (tools.jackson.core.JacksonException failure) {
+            throw new IOException("JSON decode failed", failure);
+        }
     }
 
     static <T> T readResponse(byte[] body, Class<T> type) throws IOException {
-        return RESPONSE_READER.forType(type).readValue(body);
+        try {
+            return RESPONSE_READER.forType(type).readValue(body);
+        } catch (tools.jackson.core.JacksonException failure) {
+            throw new IOException("JSON decode failed", failure);
+        }
     }
 }

@@ -19,9 +19,20 @@ public final class ReportingErrorHandler {
         return error(request, failure.status(), failure.code(), failure.getMessage());
     }
 
+    // Module nguồn (chấm công/nhân viên) từ chối quyền bằng SecurityException
+    // hoặc AccessDeniedException: đó là 403, không phải lỗi hệ thống 500.
+    @ExceptionHandler({SecurityException.class,
+            org.springframework.security.access.AccessDeniedException.class})
+    ResponseEntity<ApiError> forbidden(HttpServletRequest request) {
+        return error(request, 403, "FORBIDDEN", "Không có quyền thực hiện chức năng");
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, java.time.DateTimeException.class})
-    ResponseEntity<ApiError> invalid(HttpServletRequest request) {
-        return error(request, 400, "VALIDATION_ERROR", "Dữ liệu yêu cầu không hợp lệ");
+    ResponseEntity<ApiError> invalid(Exception ex, HttpServletRequest request) {
+        String message = ex instanceof IllegalArgumentException
+                ? vn.tmc.contracts.ValidationMessages.safe(ex.getMessage())
+                : "Tham số ngày/giờ phải là ISO-8601 hợp lệ (YYYY-MM-DD hoặc thời gian UTC).";
+        return error(request, 400, "VALIDATION_ERROR", message);
     }
 
     @ExceptionHandler(DataAccessException.class)
@@ -41,8 +52,16 @@ public final class ReportingErrorHandler {
 
     @ExceptionHandler({org.springframework.web.bind.MissingServletRequestParameterException.class,
             org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
-    ResponseEntity<ApiError> binding(HttpServletRequest request) {
-        return error(request,400,"VALIDATION_ERROR","Tham số yêu cầu không hợp lệ");
+    ResponseEntity<ApiError> binding(Exception ex, HttpServletRequest request) {
+        String message;
+        if (ex instanceof org.springframework.web.bind.MissingServletRequestParameterException missing) {
+            message = missing.getParameterName() + ": tham số bắt buộc bị thiếu.";
+        } else if (ex instanceof org.springframework.web.method.annotation.MethodArgumentTypeMismatchException mismatch) {
+            message = mismatch.getName() + ": giá trị không đúng kiểu dữ liệu yêu cầu.";
+        } else {
+            message = "Tham số yêu cầu không hợp lệ.";
+        }
+        return error(request,400,"VALIDATION_ERROR",message);
     }
 
     @ExceptionHandler(Exception.class)

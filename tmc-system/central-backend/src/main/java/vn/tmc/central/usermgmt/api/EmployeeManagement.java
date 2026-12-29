@@ -1,6 +1,7 @@
 package vn.tmc.central.usermgmt.api;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 
@@ -37,17 +38,21 @@ public interface EmployeeManagement {
     // ─────────────────────────── Commands & DTOs ──────────────────────────────
 
     record CreateEmployeeCommand(
-            @NotBlank String employeeCode,
-            @NotBlank String displayName,
-            @NotBlank String factoryId,
+            @NotBlank(message = "employeeCode bắt buộc khác rỗng")
+            @Size(max = 64, message = "employeeCode tối đa 64 ký tự") String employeeCode,
+            @NotBlank(message = "displayName bắt buộc khác rỗng")
+            @Size(max = 200, message = "displayName tối đa 200 ký tự") String displayName,
+            @NotBlank(message = "factoryId bắt buộc khác rỗng") String factoryId,
             String departmentId,
             boolean active
     ) {}
 
     record UpdateEmployeeCommand(
-            @NotBlank String employeeCode,
-            @NotBlank String displayName,
-            @NotBlank String factoryId,
+            @NotBlank(message = "employeeCode bắt buộc khác rỗng")
+            @Size(max = 64, message = "employeeCode tối đa 64 ký tự") String employeeCode,
+            @NotBlank(message = "displayName bắt buộc khác rỗng")
+            @Size(max = 200, message = "displayName tối đa 200 ký tự") String displayName,
+            @NotBlank(message = "factoryId bắt buộc khác rỗng") String factoryId,
             String departmentId,
             boolean active,
             int version
@@ -76,13 +81,15 @@ public interface EmployeeManagement {
     ) {}
 
     record CreateDepartmentCommand(
-            @NotBlank String factoryId,
-            @NotBlank String name
+            @NotBlank(message = "factoryId bắt buộc khác rỗng") String factoryId,
+            @NotBlank(message = "name bắt buộc khác rỗng")
+            @Size(max = 200, message = "name tối đa 200 ký tự") String name
     ) {}
 
     record UpdateDepartmentCommand(
-            @NotBlank String factoryId,
-            @NotBlank String name,
+            @NotBlank(message = "factoryId bắt buộc khác rỗng") String factoryId,
+            @NotBlank(message = "name bắt buộc khác rỗng")
+            @Size(max = 200, message = "name tối đa 200 ký tự") String name,
             int version
     ) {}
 

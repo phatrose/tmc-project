@@ -1,10 +1,9 @@
 package vn.tmc.central;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.*;
@@ -17,12 +16,12 @@ class WireContractTest {
     private final ObjectMapper mapper;
     private final MockMvc mvc;
     WireContractTest() {
-        var builder = new Jackson2ObjectMapperBuilder().failOnUnknownProperties(true);
+        var builder = tools.jackson.databind.json.JsonMapper.builder();
         new PlatformConfiguration().wireTime().customize(builder);
         mapper = builder.build();
         mvc = MockMvcBuilders.standaloneSetup(new FixtureController())
             .setControllerAdvice(new ApiExceptionHandler())
-            .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
+            .setMessageConverters(new JacksonJsonHttpMessageConverter((tools.jackson.databind.json.JsonMapper) mapper))
             .addFilters(new RequestIdFilter(mapper)).build();
     }
     record Input(String name) {}

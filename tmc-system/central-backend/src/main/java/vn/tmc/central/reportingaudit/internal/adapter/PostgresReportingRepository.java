@@ -1,7 +1,7 @@
 package vn.tmc.central.reportingaudit.internal.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -168,12 +168,12 @@ public final class PostgresReportingRepository implements ReportingRepository {
 
     private String encode(Object value) {
         try { return json.writeValueAsString(value); }
-        catch (JsonProcessingException failure) { throw new ReportingException("INTERNAL_ERROR", "Không lưu được dữ liệu báo cáo", 500); }
+        catch (JacksonException failure) { throw new ReportingException("INTERNAL_ERROR", "Không lưu được dữ liệu báo cáo", 500); }
     }
 
     private <T> T decode(String value, Class<T> type) {
         try { return json.readValue(value, type); }
-        catch (JsonProcessingException failure) { throw new ReportingException("STORAGE_UNAVAILABLE", "Dữ liệu báo cáo không đọc được", 503); }
+        catch (JacksonException failure) { throw new ReportingException("STORAGE_UNAVAILABLE", "Dữ liệu báo cáo không đọc được", 503); }
     }
 
     private static Timestamp timestamp(Instant value) { return value == null ? null : Timestamp.from(value); }

@@ -73,3 +73,50 @@
 }
 .gs-table th { font-weight: 600; color: var(--muted, #556b75); font-size: 12px; }
 .gs-danger-zone { border-color: var(--danger-border, #f1b8b8); }
+
+/* Sơ tán chỉ bấm nút (Emily 2026-12-28): nút đỏ lớn, banner rõ khi active. */
+.gs-evac { border: 2px solid var(--danger-border, #f1b8b8); }
+.gs-evac--active {
+  border-color: #e15e68;
+  background: var(--danger-bg, #fef0f0);
+  box-shadow: 0 0 0 3px rgba(225, 94, 104, 0.25);
+}
+.gs-evac-head { display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; align-items: start; }
+.gs-evac-button {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 18px 24px;
+  border: 0;
+  border-radius: var(--radius-md, 10px);
+  background: #c81e2b;
+  color: #ffffff;
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.gs-evac-button:hover:not(:disabled) { background: #a81622; }
+.gs-evac-button:disabled { opacity: 0.45; cursor: not-allowed; }
+.gs-evac-button--end { background: #111b29; }
+.gs-evac-button--end:hover:not(:disabled) { background: #24344d; }
+.gs-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(17, 27, 41, 0.62);
+}
+.gs-confirm {
+  width: min(520px, 100%);
+  background: var(--surface, #ffffff);
+  color: var(--ink, #111b29);
+  border-radius: var(--radius-md, 10px);
+  padding: 24px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+.gs-confirm h2 { margin-top: 0; }
+.gs-evac-confirm-yes { width: auto; flex: 1; margin-top: 0; }

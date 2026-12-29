@@ -8,7 +8,7 @@ import java.util.List;
  * VAI TRÒ: DTO danh sách phân trang chuẩn theo CONTRACT-V1.md §2.
  * 
  * QUY ƯỚC:
- * - Page<T> = {items: T[], page: int, size: int, totalElements: int}
+ * - Page<T> = {items: T[], page: int, size: int, totalElements: int, totalPages: int}
  * - page bắt đầu từ 0; size mặc định 20, tối đa 100.
  * - Sắp theo id tăng dần, riêng event/audit theo occurredAt giảm dần rồi id giảm dần.
  */
@@ -16,10 +16,16 @@ public record Page<T>(
         List<T> items,
         int page,
         int size,
-        long totalElements
+        long totalElements,
+        long totalPages
 ) {
     public Page {
         items = items != null ? Collections.unmodifiableList(items) : List.of();
+    }
+
+    /** Constructor tương thích: totalPages suy ra từ totalElements/size. */
+    public Page(List<T> items, int page, int size, long totalElements) {
+        this(items, page, size, totalElements, Pagination.totalPages(totalElements, size));
     }
 
     public static <T> Page<T> of(List<T> items, int page, int size, long totalElements) {

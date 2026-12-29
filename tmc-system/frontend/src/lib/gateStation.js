@@ -77,19 +77,50 @@ export function describeError(error) {
 
 const codePoints = text => Array.from(text ?? '').length;
 
-/** Kiểm tra form override ở client (backend vẫn kiểm lại). Trả object lỗi theo field; rỗng nghĩa là hợp lệ. */
-export function validateOverrideForm({ mode, gateId, edgeId, employeeId, reason, password, confirmed }) {
+/**
+ * Kiểm tra form mở thủ công MANUAL ở client (backend vẫn kiểm lại).
+ * Sơ tán không dùng form này: nút SƠ TÁN riêng, xác nhận một chạm,
+ * không mật khẩu/reauth/grant (Emily 2026-12-28).
+ */
+export function validateOverrideForm({ mode, gateId, edgeId, employeeId, reason, password }) {
   const errors = {};
-  if (mode !== 'MANUAL' && mode !== 'EMERGENCY') errors.mode = 'Chọn mở thủ công hoặc khẩn cấp.';
+  if (mode !== 'MANUAL') errors.mode = 'Mở thủ công chỉ dùng MANUAL; sơ tán dùng nút SƠ TÁN.';
   if (!isUuid(gateId)) errors.gateId = 'Mã cổng phải là UUID.';
   if (!isUuid(edgeId)) errors.edgeId = 'Mã Edge phải là UUID.';
-  if (mode === 'MANUAL' && !isUuid(employeeId)) errors.employeeId = 'Mã nhân viên phải là UUID.';
+  if (!isUuid(employeeId)) errors.employeeId = 'Mã nhân viên phải là UUID.';
   const length = codePoints(reason);
   if (length < 10 || length > 500) errors.reason = 'Lý do phải từ 10 đến 500 ký tự.';
-  if (!password) errors.password = 'Nhập lại mật khẩu để xác nhận.';
+  if (!password) errors.password = 'Nhập lại mật khẩu để xác nhận mở thủ công.';
   else if (password.length > 128) errors.password = 'Mật khẩu quá dài.';
-  if (mode === 'EMERGENCY' && !confirmed) errors.confirmed = 'Cần xác nhận mở khẩn cấp.';
   return errors;
+}
+
+/** GUARD/ADMIN đã đăng nhập có gate.emergency mới bấm SƠ TÁN được; Auditor không. */
+export function canEvacuate(roles, permissions) {
+  const roleList = Array.isArray(roles) ? roles : [];
+  const permList = Array.isArray(permissions) ? permissions : [];
+  return !roleList.includes('AUDITOR')
+    && (roleList.includes('GUARD') || roleList.includes('ADMIN'))
+    && permList.includes('gate.emergency');
+}
+
+/** Thân yêu cầu sơ tán: tuyệt đối không có password/grant/reauth. */
+export function evacuationRequestBody({ factoryId, gateId } = {}) {
+  const body = {};
+  if (factoryId) body.factoryId = factoryId;
+  if (gateId) body.gateId = gateId;
+  return body;
+}
+
+/** Diễn giải trạng thái sơ tán từ Central cho banner trang Vận hành cổng. */
+export function describeEvacuation(status) {
+  if (!status || status.active !== true) {
+    return { active: false, tone: 'idle', title: 'Chưa sơ tán',
+      detail: 'Cổng đang vận hành bình thường.' };
+  }
+  const gates = Array.isArray(status.gateIds) ? status.gateIds.length : 0;
+  return { active: true, tone: 'danger', title: 'ĐANG SƠ TÁN — CỔNG ĐÃ PHÁT LỆNH MỞ',
+    detail: gates + ' cổng trong nhà máy đã nhận lệnh mở sơ tán' + (status.activatedAt ? ' lúc ' + status.activatedAt : '') + '.' };
 }
 
 /** Thân yêu cầu xin action grant của Central (CONTRACT-V1.md §5). EMERGENCY có employeeId = null. */

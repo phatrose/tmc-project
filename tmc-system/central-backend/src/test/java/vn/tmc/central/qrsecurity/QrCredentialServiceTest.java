@@ -23,8 +23,8 @@ import org.junit.jupiter.api.Test;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import vn.tmc.central.qrsecurity.api.QrCredentialView;
 import vn.tmc.central.qrsecurity.api.QrSecurityException;
@@ -106,7 +106,7 @@ class QrCredentialServiceTest {
 
     private ActorContext employee() {
         return new ActorContext(USER_ID, EMPLOYEE_ID, List.of(Role.EMPLOYEE),
-                List.of(), List.of(FACTORY_ID), List.of(), ActorContext.SCOPE_SELF);
+                List.of("employee.self"), List.of(FACTORY_ID), List.of(), ActorContext.SCOPE_SELF);
     }
 
     private ActorContext auditorWithManage() {
@@ -154,7 +154,7 @@ class QrCredentialServiceTest {
 
     @Test
     void issueFailsForActorWithoutEmployeeLink() {
-        ActorContext actor = new ActorContext(USER_ID, null, List.of(Role.EMPLOYEE), List.of(),
+        ActorContext actor = new ActorContext(USER_ID, null, List.of(Role.EMPLOYEE), List.of("employee.self"),
                 List.of(), List.of(), ActorContext.SCOPE_SELF);
         assertEquals("INVALID_STATE",
                 assertThrows(QrSecurityException.class, () -> service.issue(actor)).code());
@@ -206,8 +206,11 @@ class QrCredentialServiceTest {
         ActorContext wrongFactory = new ActorContext(USER_ID, null, List.of(Role.HR),
                 List.of(QrCredentialService.PERMISSION_MANAGE_CREDENTIAL),
                 List.of("00000000-0000-4000-8000-000000000099"), List.of(), ActorContext.SCOPE_FACTORY);
-        assertEquals("SCOPE_MISMATCH",
-                assertThrows(QrSecurityException.class, () -> service.grantCredential(wrongFactory, EMPLOYEE_ID, "lý do")).code());
+        // Worker 3: ngoài scope == không tồn tại (404), chống existence oracle.
+        var notFound = assertThrows(QrSecurityException.class,
+                () -> service.grantCredential(wrongFactory, EMPLOYEE_ID, "lý do"));
+        assertEquals("NOT_FOUND", notFound.code());
+        assertEquals(404, notFound.httpStatus());
     }
 
     @Test
@@ -232,6 +235,23 @@ class QrCredentialServiceTest {
         assertEquals(QrCredential.State.REVOKED, repository.findById(before.get().id()).orElseThrow().state());
         assertTrue(repository.findActiveByEmployeeId(EMPLOYEE_ID).isPresent());
         assertEquals(1, revocationStore.count());
+    }
+
+    @Test
+    void reissueFailsForInactiveEmployeeLikeGrant() {
+        EmployeeManagement inactiveEmployees = mock(EmployeeManagement.class);
+        when(inactiveEmployees.getEmployee(any(ActorContext.class), anyString())).thenAnswer(invocation ->
+                new EmployeeView(invocation.getArgument(1), "EMP-01", "Inactive", FACTORY_ID, null, false, 1, T0));
+        QrCredentialService inactiveService = new QrCredentialService(repository, inactiveEmployees,
+                new FixtureSigningKeyProvider(List.of(FixtureSigningKeyProvider.generateHandle(
+                        KID, QrKeySetEntry.STATE_ACTIVE, T0.minusSeconds(3600), T0.plusSeconds(86400))), 1L),
+                revocationStore, clockAt(now));
+        assertEquals("INVALID_STATE",
+                assertThrows(QrSecurityException.class,
+                        () -> inactiveService.reissueCredential(hr(), EMPLOYEE_ID, "cấp lại")).code());
+        // Không tạo credential mới, credential cũ giữ nguyên, không revocation.
+        assertTrue(repository.findActiveByEmployeeId(EMPLOYEE_ID).isPresent());
+        assertEquals(0, revocationStore.count());
     }
 
     @Test

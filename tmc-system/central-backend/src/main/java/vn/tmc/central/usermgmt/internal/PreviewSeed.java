@@ -13,7 +13,14 @@ import vn.tmc.central.usermgmt.internal.model.UserAccount;
 import vn.tmc.central.usermgmt.internal.repository.EmployeeRepository;
 import vn.tmc.central.usermgmt.internal.repository.UserAccountRepository;
 
-/** PHỤ TRÁCH: Task 8. Tài khoản test cho profile integration-preview (không dùng cho production). */
+/**
+ * PHỤ TRÁCH: Task 8. Tài khoản test cho profile integration-preview (không dùng cho production).
+ * Mật khẩu lấy từ env TMC_PREVIEW_PASSWORD (file .env.verify.local gitignored
+ * trên máy local). Mỗi lần khởi động preview, hash của 6 tài khoản mẫu được
+ * cập nhật theo env để xoay mật khẩu chỉ cần đổi env + restart; mật khẩu cũ
+ * (kể cả mật khẩu từng hardcode trước đây) không còn dùng được. Không ghi
+ * mật khẩu/hash vào log. Chỉ profile integration-preview, production không chạy.
+ */
 @Configuration(proxyBeanMethods = false)
 @Profile("integration-preview")
 public class PreviewSeed {
@@ -26,11 +33,11 @@ public class PreviewSeed {
             UserAccountRepository accounts,
             EmployeeRepository employees,
             PasswordEncoder encoder,
-            @Value("${TMC_PREVIEW_PASSWORD:123456}") String password
+            @Value("${TMC_PREVIEW_PASSWORD}") String password
     ) {
         return args -> {
-            if (password == null || password.length() < 6) {
-                throw new IllegalArgumentException("Preview password must contain at least 6 characters");
+            if (password == null || password.length() < 16) {
+                throw new IllegalArgumentException("Preview password must contain at least 16 characters");
             }
             String hash = encoder.encode(password);
 
@@ -59,7 +66,12 @@ public class PreviewSeed {
             List<Role> roles,
             String scope
     ) {
-        if (accounts.findByUsername(username).isPresent()) {
+        var existing = accounts.findByUsername(username);
+        if (existing.isPresent()) {
+            // Xoay mật khẩu: cập nhật hash theo env, giữ nguyên role/scope/active.
+            UserAccount account = existing.get();
+            account.updatePassword(passwordHash);
+            accounts.save(account);
             return;
         }
         var employee = employees.save(new Employee(code, fullName, FACTORY_BD, null, true));

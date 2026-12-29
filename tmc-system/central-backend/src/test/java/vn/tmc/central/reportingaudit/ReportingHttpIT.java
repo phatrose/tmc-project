@@ -1,11 +1,11 @@
 package vn.tmc.central.reportingaudit;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.DeserializationFeature;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import vn.tmc.central.reportingaudit.internal.controller.ReportingRequestFilter;
@@ -31,7 +31,7 @@ class ReportingHttpIT extends ReportingIntegrationFixture {
         var controller=new ReportAuditController(provider,reports,exports,auditQueries,access,payroll,dashboard);
         mvc=MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ReportingErrorHandler())
                 .setMessageConverters(new org.springframework.http.converter.ByteArrayHttpMessageConverter(),
-                        new MappingJackson2HttpMessageConverter(json.copy().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)))
+                        new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(((tools.jackson.databind.json.JsonMapper)json).rebuild().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build()))
                 .addFilters(new ReportingRequestFilter(json)).build();
     }
     @Test void attendanceAndDashboardUseV1ShapeAndTrustedContext()throws Exception{

@@ -22,11 +22,10 @@ public record DeviceStatus(
     public DeviceStatus {
         Objects.requireNonNull(deviceId, "deviceId must not be null");
         Objects.requireNonNull(deviceType, "deviceType must not be null");
+        // Không suy diễn ONLINE: chưa có heartbeat thật thì OFFLINE và
+        // lastHeartbeatAt giữ null (chưa từng kết nối), không bịa Instant.now().
         if (status == null || status.isBlank()) {
-            status = "ONLINE";
-        }
-        if (lastHeartbeatAt == null) {
-            lastHeartbeatAt = Instant.now();
+            status = "OFFLINE";
         }
     }
 }

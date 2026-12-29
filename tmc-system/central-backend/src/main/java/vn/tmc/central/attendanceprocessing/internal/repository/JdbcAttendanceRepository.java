@@ -1,7 +1,7 @@
 package vn.tmc.central.attendanceprocessing.internal.repository;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -74,9 +74,12 @@ public class JdbcAttendanceRepository implements
     }
 
     @Override
-    public void saveEvent(AttendanceEvent e) {
-        if (e == null) return;
-        jdbc.update("""
+    public boolean saveEvent(AttendanceEvent e) {
+        if (e == null) return false;
+        // ON CONFLICT DO NOTHING: hai sync đồng thời cùng eventId, transaction
+        // thua chờ transaction thắng commit rồi nhận 0 dòng -> DUPLICATE,
+        // không cập nhật công lần hai.
+        int inserted = jdbc.update("""
                 INSERT INTO attendance_events (
                     event_id, event_type, schema_version, edge_id, gate_id, factory_id,
                     sequence_no, correlation_id, observed_at, received_at, employee_id,
@@ -107,6 +110,29 @@ public class JdbcAttendanceRepository implements
                 toJson(e.getFlags()),
                 e.getPayloadSha256(),
                 e.getRawPayload());
+        return inserted > 0;
+    }
+
+    @Override
+    public boolean isDailyApplied(UUID eventId) {
+        if (eventId == null) return true;
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM attendance_event_daily_applications WHERE event_id = ?",
+                Integer.class, eventId);
+        return count != null && count > 0;
+    }
+
+    @Override
+    public void markDailyApplied(AttendanceEvent event, LocalDate workDate) {
+        if (event == null || event.getEventId() == null) return;
+        // Ghi cùng transaction với cập nhật daily: hoặc cả hai cùng commit,
+        // hoặc rollback cả hai và retry sẽ xử lý lại từ đầu.
+        jdbc.update(
+                "INSERT INTO attendance_event_daily_applications "
+                        + "(event_id, employee_id, work_date, applied_at) VALUES (?, ?, ?, NOW()) "
+                        + "ON CONFLICT (event_id) DO NOTHING",
+                event.getEventId(), event.getEmployeeId(),
+                workDate != null ? Date.valueOf(workDate) : null);
     }
 
     @Override
@@ -159,9 +185,19 @@ public class JdbcAttendanceRepository implements
     public Optional<AttendanceEvent> findLastByEmployeeId(UUID employeeId) {
         if (employeeId == null) return Optional.empty();
         List<AttendanceEvent> list = jdbc.query(
-                "SELECT * FROM attendance_events WHERE employee_id = ? ORDER BY observed_at DESC LIMIT 1",
+                "SELECT * FROM attendance_events WHERE employee_id = ? AND direction IS NOT NULL "
+                        + "ORDER BY observed_at DESC, received_at DESC, event_id DESC LIMIT 1",
                 this::mapEvent, employeeId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    @Override
+    public long nextSequenceNo(UUID edgeId) {
+        if (edgeId == null) return 1L;
+        Long max = jdbc.queryForObject(
+                "SELECT COALESCE(MAX(sequence_no), 0) FROM attendance_events WHERE edge_id = ?",
+                Long.class, edgeId);
+        return (max == null ? 0L : max) + 1L;
     }
 
     @Override
@@ -238,9 +274,35 @@ public class JdbcAttendanceRepository implements
     }
 
     @Override
-    public void save(DailyAttendanceRecord r) {
-        if (r == null) return;
-        jdbc.update("""
+    public void lockDailyRecord(UUID employeeId, LocalDate workDate) {
+        if (employeeId == null || workDate == null) return;
+        // Khóa bi quan theo (employee, workDate) tới hết transaction, kể cả
+        // khi dòng daily chưa tồn tại: hai event IN/OUT đồng thời cùng tạo
+        // dòng mới không còn ghi đè firstIn/lastOut của nhau. Khóa advisory
+        // tự giải phóng khi commit/rollback.
+        jdbc.queryForObject(
+                "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))",
+                Object.class, "daily:" + employeeId + ":" + workDate);
+    }
+
+    @Override
+    public Optional<DailyAttendanceRecord> findByEmployeeIdAndWorkDateForUpdate(
+            UUID employeeId, LocalDate workDate) {
+        if (employeeId == null || workDate == null) return Optional.empty();
+        List<DailyAttendanceRecord> list = jdbc.query(
+                "SELECT * FROM daily_attendance_records WHERE employee_id = ? AND work_date = ? FOR UPDATE",
+                this::mapDaily, employeeId, Date.valueOf(workDate));
+        return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    @Override
+    public boolean save(DailyAttendanceRecord r) {
+        if (r == null) return false;
+        // Version lạc quan: người gọi đã incrementVersion() nên chỉ ghi đè
+        // khi version trong DB đúng bằng version mới - 1. Nếu transaction
+        // khác đã nâng version, UPDATE khớp 0 dòng và trả false thay vì
+        // âm thầm lost-update. Dòng mới (chưa có conflict) luôn chèn được.
+        int updated = jdbc.update("""
                 INSERT INTO daily_attendance_records (
                     id, employee_id, factory_id, work_date, shift_id, shift_code,
                     first_in, last_out, worked_minutes, late_minutes, early_minutes,
@@ -259,6 +321,7 @@ public class JdbcAttendanceRepository implements
                     flags_json = EXCLUDED.flags_json,
                     status = EXCLUDED.status,
                     version = EXCLUDED.version
+                WHERE daily_attendance_records.version = EXCLUDED.version - 1
                 """,
                 r.getId(),
                 r.getEmployeeId(),
@@ -276,6 +339,7 @@ public class JdbcAttendanceRepository implements
                 toJson(r.getFlags()),
                 r.getStatus(),
                 r.getVersion());
+        return updated > 0;
     }
 
     // ─────────────────────────── SyncConflictRepository ───────────────────────

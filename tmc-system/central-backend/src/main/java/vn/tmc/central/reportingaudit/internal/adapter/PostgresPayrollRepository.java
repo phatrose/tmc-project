@@ -1,7 +1,7 @@
 package vn.tmc.central.reportingaudit.internal.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -43,7 +43,7 @@ public final class PostgresPayrollRepository implements PayrollRepository {
     }
     @Override public void create(PayrollBatch batch,byte[] payload,PayrollAttendanceSnapshot snapshot,String zone,Instant deadline) {
         String source;
-        try{source=json.writeValueAsString(snapshot);}catch(JsonProcessingException failure){throw new IllegalStateException(failure);}
+        try{source=json.writeValueAsString(snapshot);}catch(JacksonException failure){throw new IllegalStateException(failure);}
         var p=new MapSqlParameterSource().addValue("id",batch.id()).addValue("factory",batch.factoryId()).addValue("period",batch.period())
                 .addValue("version",batch.periodVersion()).addValue("count",batch.recordCount()).addValue("checksum",batch.checksum())
                 .addValue("payload",payload).addValue("snapshot",source).addValue("zone",zone).addValue("deadline",timestamp(deadline))
@@ -119,6 +119,10 @@ public final class PostgresPayrollRepository implements PayrollRepository {
     @Override public Optional<YearMonth> firstPeriod(UUID factory) {
         return jdbc.query("SELECT min(period) FROM payroll_periods WHERE factory_id=:factory",Map.of("factory",factory),(rs,row)->rs.getString(1))
                 .stream().filter(Objects::nonNull).map(YearMonth::parse).findFirst();
+    }
+    @Override public java.util.List<YearMonth> closedPeriodsBefore(UUID factory,YearMonth period) {
+        return jdbc.query("SELECT period FROM payroll_periods WHERE factory_id=:factory AND period<:period AND state='CLOSED' ORDER BY period",
+                Map.of("factory",factory,"period",period.toString()),(rs,row)->YearMonth.parse(rs.getString(1)));
     }
     private static RowMapper<PayrollBatch> batchMapper(){return (rs,row)->new PayrollBatch(rs.getObject("id",UUID.class),rs.getObject("factory_id",UUID.class),
             rs.getString("period"),rs.getInt("period_version"),PayrollBatch.State.valueOf(rs.getString("state")),rs.getInt("record_count"),rs.getInt("accepted_count"),

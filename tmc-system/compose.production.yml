@@ -1,0 +1,11 @@
+# Production thật: profile production, KHÔNG seed tài khoản mẫu, KHÔNG mật khẩu mặc định.
+# Bắt buộc đặt trong tmc-system/.env (gitignored) trước khi chạy:
+#   TMC_DB_PASSWORD=<mật khẩu DB>
+# Khóa QR/Action Grant + backup dùng volume cố định trong compose.yml
+# (qr-keystore, tmc-backups); cookie luôn Secure sau TLS ingress.
+# Chạy: docker compose -f tmc-system/compose.yml -f tmc-system/compose.production.yml up -d --build
+services:
+  central:
+    environment:
+      SPRING_PROFILES_ACTIVE: production
+      TMC_COOKIE_SECURE: "true"

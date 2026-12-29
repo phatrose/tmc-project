@@ -23,17 +23,16 @@ public record AttendanceFilter(
         int size
 ) {
     public AttendanceFilter {
-        Objects.requireNonNull(from, "from date is required");
-        Objects.requireNonNull(to, "to date is required");
+        if (from == null) throw new IllegalArgumentException("from: bắt buộc có dạng YYYY-MM-DD.");
+        if (to == null) throw new IllegalArgumentException("to: bắt buộc có dạng YYYY-MM-DD.");
         if (!from.isBefore(to)) {
-            throw new IllegalArgumentException("from must be strictly before to date");
+            throw new IllegalArgumentException("from: phải nhỏ hơn to.");
         }
         long days = ChronoUnit.DAYS.between(from, to);
         if (days > 366) {
-            throw new IllegalArgumentException("Query range cannot exceed 366 days, got: " + days);
+            throw new IllegalArgumentException("from/to: khoảng tra cứu không được vượt quá 366 ngày.");
         }
-        if (page < 0) page = 0;
-        if (size <= 0) size = 20;
-        if (size > 100) size = 100;
+        // Biên page/size thống nhất toàn API (400), không clamp lặng lẽ.
+        vn.tmc.contracts.Pagination.validate(page, size);
     }
 }

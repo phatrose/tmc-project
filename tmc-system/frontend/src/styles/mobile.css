@@ -1,0 +1,263 @@
+/* ============================================================
+   TMC mobile layer — imported LAST in main.jsx (2026-12-29).
+   Root cause of broken mobile: premium.css `@media (max-width:900px)`
+   sets .layout to 1 column, but a later `.layout{grid-template-columns:
+   248px minmax(0,1fr)}` (Control Room section) overrides it, so phones
+   got a fixed 248px sidebar + ~127px content column at 375px.
+   This layer: drawer nav <=900px, compact topbar, 1-column grids,
+   table scroll frames, 44px touch targets, 16px inputs (no iOS zoom),
+   safe-area insets. Control Room FE1 kept: navy #111B29, lime #B7ED65
+   live/active only, violet #6559E8, hairlines, mono labels.
+   QR kiosk flip (scaleX(-1)) and one-touch evacuation untouched.
+   ============================================================ */
+
+/* hamburger + backdrop only exist visually on mobile */
+.mobile-menu-btn{display:none}
+.mobile-nav-backdrop{display:none}
+/* kiosk idle result: --surface-soft was never defined, fell back to white */
+.gs-result--idle{background:var(--surface-2);color:var(--ink);border:1px solid var(--line)}
+.gs-result--idle h2{color:var(--ink)}
+
+@media (max-width:900px){
+  /* ---------- app frame: single column, sidebar becomes drawer ---------- */
+  .layout,.layout--collapsed{grid-template-columns:minmax(0,1fr)}
+  .sidebar{
+    position:fixed;top:0;left:0;bottom:0;z-index:70;
+    width:min(300px,86vw);height:100dvh;
+    padding:calc(20px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom));
+    transform:translateX(-105%);visibility:hidden;
+    transition:transform .26s ease-out,visibility 0s linear .26s;
+    overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+    box-shadow:24px 0 64px -24px rgba(0,0,0,.55);
+    border-right:1px solid var(--sidebar-line,var(--line));
+  }
+  .layout--mobile-open .sidebar{
+    transform:none;visibility:visible;
+    transition:transform .26s ease-out;
+  }
+  .mobile-nav-backdrop{
+    display:block;position:fixed;inset:0;z-index:65;
+    background:rgba(10,16,28,.56);border:none;padding:0;cursor:pointer;
+    opacity:0;pointer-events:none;transition:opacity .26s ease-out;
+  }
+  .layout--mobile-open .mobile-nav-backdrop{opacity:1;pointer-events:auto}
+  .layout--mobile-open{overflow:hidden}
+  .sidebar-collapse{display:none!important}
+  .sidebar .brand{padding:2px 8px 20px}
+  .brand-text{display:flex!important}
+  .sidebar-section-label{display:block!important;margin:18px 12px 8px}
+  .nav-group{display:block!important;margin-bottom:6px}
+  .sidebar nav{flex-direction:column;flex-wrap:nowrap;gap:2px}
+  .sidebar nav a{
+    min-height:48px;padding:12px 14px;font-size:15px;border-radius:12px;
+    justify-content:flex-start;
+  }
+  .sidebar nav a span{display:inline!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sidebar .session{display:block!important;margin-top:auto;padding-top:20px}
+  .sidebar .session-meta{display:flex!important}
+  .sidebar .session button{display:inline-flex!important;min-height:48px;width:100%}
+  .layout--collapsed .sidebar{align-items:stretch}
+  .layout--collapsed .sidebar nav a{justify-content:flex-start;padding:12px 14px}
+
+  /* ---------- topbar: hamburger + title + theme + avatar ---------- */
+  .topbar{
+    height:auto;min-height:56px;gap:8px;
+    padding:calc(6px + env(safe-area-inset-top)) 12px 6px;
+  }
+  .mobile-menu-btn{
+    display:inline-grid;place-items:center;flex:none;
+    width:44px;height:44px;border-radius:12px;cursor:pointer;
+    border:1px solid var(--line);background:var(--surface);color:var(--ink);
+  }
+  .mobile-menu-btn svg{width:20px;height:20px}
+  .breadcrumb-root,.breadcrumb-sep,.ops-clock{display:none!important}
+  .topbar-title{flex:1 1 auto;min-width:0;gap:8px}
+  .topbar-title h1{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ops-status{display:none!important}
+  .topbar-actions{flex:none;gap:8px;margin-left:0}
+  .theme-toggle{width:44px;height:44px;padding:0;justify-content:center;border-radius:12px}
+  .theme-toggle span{display:none}
+  .account-badge>div{display:none!important}
+  .account-badge .avatar{width:38px;height:38px}
+
+  /* ---------- content column ---------- */
+  .main-body{
+    padding:18px 14px calc(40px + env(safe-area-inset-bottom));
+    max-width:100%;
+  }
+  .workspace-page>*+*{margin-top:16px}
+  .module-heading{padding:4px 0 18px;display:flex;flex-direction:column;gap:10px;align-items:stretch}
+  .module-heading h1,.module-heading h2{font-size:25px;line-height:1.2;overflow-wrap:anywhere}
+  .module-heading p{font-size:14.5px}
+  .module-heading button,.module-heading a{min-height:46px}
+  .hc-dashboard{gap:18px}
+  .hc-greeting{flex-direction:column;align-items:stretch;gap:14px;padding-top:4px}
+  .hc-greeting h1,.hc-greeting h2{font-size:27px;line-height:1.18;overflow-wrap:anywhere}
+  .hc-greeting p{font-size:14.5px}
+  .hc-greeting-actions{flex-wrap:wrap;padding-bottom:0}
+  .hc-greeting-actions>*{flex:1 1 140px;min-height:46px}
+
+  /* ---------- grids: one column, KPI two-up ---------- */
+  .hc-layout,.hc-mid-grid,.tmc-form-grid,.tmc-detail-grid{grid-template-columns:minmax(0,1fr)}
+  .hc-rail{order:2}
+  .hc-kpi-row,.tmc-kpi-grid,.ops-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ops-strip-item{padding:14px 16px}
+  .ops-strip-item:nth-child(3){border-left:none}
+  .ops-strip-item:nth-child(n+3){border-top:1px solid var(--ops-line,var(--line))}
+  .hc-kpi-cell{padding:10px 14px}
+  .hc-kpi-cell:nth-child(odd){padding-left:2px;border-left:none}
+  .hc-kpi-num,.tmc-kpi-value{font-size:30px}
+  .tmc-kpi{padding:18px}
+  .hc-stat-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .gate-grid{grid-template-columns:minmax(0,1fr)!important}
+  .hc-donut-wrap{flex-wrap:wrap;gap:18px}
+  .hc-bars{gap:10px}
+  .hc-bar-col{min-width:0}
+  .hc-bar-track{width:min(44px,100%)}
+  .hc-bar-lbl{font-size:11px;overflow-wrap:anywhere}
+  .hc-card-head{flex-wrap:wrap;gap:6px 12px}
+  .hc-card-meta{white-space:normal;overflow-wrap:anywhere}
+  .tmc-card,.hc-card,.module-card,.state-card,.workspace-page .gs-panel,
+  .personal-qr-card{padding:18px 16px;border-radius:16px}
+
+  /* ---------- toolbars, filters, tabs, forms ---------- */
+  .tmc-toolbar,.t4-filters{padding:16px;gap:12px}
+  .tmc-toolbar .tmc-field,.tmc-toolbar input[type="search"],.gs-field{
+    flex:1 1 100%;min-width:0;
+  }
+  .t4-filters{grid-template-columns:minmax(0,1fr)}
+  .t4-filters button{width:100%;min-height:48px}
+  .gs-row{flex-direction:column;align-items:stretch;gap:12px}
+  .gs-field{min-width:0}
+  input,select,textarea{font-size:16px!important;min-height:48px;max-width:100%}
+  input[type="checkbox"],input[type="radio"]{min-height:0;width:20px;height:20px;flex:none}
+  .tmc-tabs,.t4-tabs{
+    display:flex;max-width:100%;overflow-x:auto;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;scrollbar-width:none;
+  }
+  .tmc-tabs::-webkit-scrollbar,.t4-tabs::-webkit-scrollbar{display:none}
+  .tmc-tabs button,.t4-tabs button{flex:0 0 auto;min-height:44px;height:44px;padding:0 16px;white-space:nowrap}
+  button{min-height:44px}
+  .t4-pager{flex-wrap:wrap;gap:10px}
+  .t4-pager button{min-height:44px}
+  .t4-summary{overflow-wrap:anywhere}
+  .t4-jobs article{overflow-wrap:anywhere}
+
+  /* ---------- tables: scroll inside their frame ---------- */
+  .data-table-scroll,.hc-table-wrap,.t4-table{
+    max-width:100%;overflow-x:auto;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+  }
+  .data-table-scroll table,.hc-table-wrap table,.t4-table table{min-width:620px}
+  /* bare table (guard presence) has no scroll frame: fit + wrap UUIDs */
+  .gs-panel>table.gs-table{width:100%;min-width:0;max-width:100%}
+  .gs-panel>table.gs-table td{white-space:normal;overflow-wrap:anywhere}
+  .workspace-page th,.workspace-page td{
+    padding:11px 12px;font-size:13.5px;white-space:nowrap;
+    overflow-wrap:normal;word-break:normal;
+    max-width:240px;overflow:hidden;text-overflow:ellipsis;
+  }
+  .ops-panel-link,.module-cta{
+    display:inline-flex;align-items:center;min-height:44px;padding:6px 2px;
+  }
+  .workspace-page td .emp-cell{white-space:nowrap}
+  .data-table-scroll::-webkit-scrollbar,.hc-table-wrap::-webkit-scrollbar,
+  .t4-table::-webkit-scrollbar{height:8px}
+  .data-table-scroll::-webkit-scrollbar-thumb,.hc-table-wrap::-webkit-scrollbar-thumb,
+  .t4-table::-webkit-scrollbar-thumb{background:#3a465c;border-radius:999px}
+
+  /* ---------- modal / confirm: safe full width ---------- */
+  .tmc-modal-backdrop,.gs-confirm-backdrop{padding:12px}
+  .tmc-modal,.gs-confirm{
+    width:calc(100vw - 24px);max-width:calc(100vw - 24px);
+    max-height:calc(100dvh - 24px);overflow-y:auto;overflow-x:hidden;
+    padding:22px 18px;border-radius:18px;
+  }
+  .tmc-modal-actions{flex-direction:column-reverse;gap:10px}
+  .tmc-modal-actions button{width:100%;min-height:48px}
+  .gs-confirm .gs-row{flex-direction:column}
+  .gs-confirm .gs-row button{width:100%}
+
+  /* ---------- guard / evacuation / kiosk / QR ---------- */
+  .gs-evac-button{
+    width:100%;min-height:56px;font-size:16px;padding:14px 16px;
+    white-space:normal;line-height:1.3;
+  }
+  .workspace-page .gs-camera-stage{max-width:100%;border-radius:16px}
+  .gs-result{font-size:18px;overflow-wrap:anywhere}
+  .personal-qr-card{padding:22px 14px}
+  .qr-frame{width:min(100%,484px);padding:14px;margin:16px auto}
+  .notice,.t4-notice,.t4-error{overflow-wrap:anywhere;padding:14px 16px}
+  .tmc-badge,.status,.gs-badge,[data-slot="badge"]{
+    max-width:100%;overflow:hidden;text-overflow:ellipsis;
+  }
+  .hc-quick-tile{min-height:56px;padding:12px 2px}
+  .auth-toast{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom))}
+
+  /* ---------- login / register / forgot / reset ---------- */
+  .login-standalone .auth-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+  .login-standalone .auth-intro{
+    padding:calc(26px + env(safe-area-inset-top)) 22px 30px;
+    border-radius:0 0 30px 30px;
+  }
+  .auth-intro h1{font-size:27px;margin-top:12px}
+  .auth-intro p{font-size:15px}
+  .auth-intro .login-logo-full{width:44px;height:44px}
+  .auth-brand-name{font-size:22px}
+  .login-standalone .login-form-area{
+    padding:26px 18px calc(36px + env(safe-area-inset-bottom));
+    align-items:start;
+  }
+  .login-standalone .login-form-panel.auth-panel{width:100%;max-width:460px}
+  .auth-tabs-list [role="tab"]{height:48px;min-height:48px}
+  .auth-field .password-wrap input{height:54px;font-size:16px;padding:0 54px 0 44px}
+  .password-toggle{width:44px;height:44px;right:5px}
+  .auth-panel .primary-button{height:56px;min-height:56px}
+  .auth-remember{min-height:44px}
+  .auth-text-btn,.auth-links button,.auth-switch button{
+    display:inline-flex!important;align-items:center;min-height:44px!important;
+    height:auto!important;padding:6px 4px!important;
+    background:none!important;border:none!important;box-shadow:none!important;
+  }
+  .auth-switch{line-height:1.5}
+  .auth-admin-row>input:not([type="file"]),.auth-file{min-width:0;flex:1 1 100%}
+  .auth-admin-row button{width:100%;min-height:46px}
+}
+
+@media (min-width:641px) and (max-width:900px){
+  .gate-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .t4-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .main-body{padding-left:22px;padding-right:22px}
+}
+
+@media (max-width:400px){
+  .hc-kpi-num,.tmc-kpi-value{font-size:27px}
+  .ops-strip-value{font-size:17px}
+  .module-heading h1,.module-heading h2{font-size:23px}
+  .hc-greeting h1,.hc-greeting h2{font-size:25px}
+  .topbar-title h1{font-size:15px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .sidebar,.mobile-nav-backdrop{transition:none}
+}
+
+/* AGY Round 1 (2026-12-29): touch target >=44px cho 3 điểm audit còn sót.
+   skip-link chỉ hiện khi focus (bàn phím) nhưng vẫn phải đủ 44px. */
+.skip-link,.skip-link:focus{
+  display:inline-flex;align-items:center;justify-content:center;
+  height:44px!important;min-height:44px!important;padding-top:0;padding-bottom:0;
+  box-sizing:border-box;line-height:1.2;transition:none;
+}
+@media (max-width:900px){
+  /* forgot/reset/resend: "← Quay lại đăng nhập" 27px -> 44px, căn giữa */
+  .auth-links{justify-content:center}
+  .auth-links button{
+    display:inline-flex!important;align-items:center;justify-content:center;
+    min-height:44px!important;height:auto!important;padding:6px 12px!important;
+  }
+  /* home: a.ops-panel-link 21px -> 44px inline-flex căn giữa dọc */
+  a.ops-panel-link{
+    display:inline-flex;align-items:center;min-height:44px;padding:6px 2px;
+  }
+}

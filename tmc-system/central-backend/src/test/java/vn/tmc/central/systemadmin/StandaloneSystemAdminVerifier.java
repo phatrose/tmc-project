@@ -47,28 +47,28 @@ public final class StandaloneSystemAdminVerifier {
         GateConfigurationService gateService = new GateConfigurationService(gateRepo, factoryRepo, deviceRepo);
 
         // 1.1 Tìm cổng đã seed
-        GateView g1 = gateService.findGate("GATE-BD-01");
-        assertTrue("Tìm thấy GATE-BD-01", g1 != null && "FACTORY-BD".equals(g1.factoryId()) && "IN".equals(g1.direction()));
+        GateView g1 = gateService.findGate("00000000-0000-4000-8000-000000000012");
+        assertTrue("Tìm thấy 00000000-0000-4000-8000-000000000012", g1 != null && "00000000-0000-4000-8000-000000000023".equals(g1.factoryId()) && "IN".equals(g1.direction()));
 
         // 1.2 Lọc cổng theo nhà máy Bình Dương
-        List<GateView> bdGates = gateService.findGatesByFactory("FACTORY-BD");
+        List<GateView> bdGates = gateService.findGatesByFactory("00000000-0000-4000-8000-000000000023");
         assertTrue("Lọc cổng Bình Dương (2 cổng)", bdGates.size() == 2);
 
         // 1.3 Đăng ký cổng mới thành công
-        GateView newGate = gateService.registerGate("GATE-BD-03", "FACTORY-BD", "EDGE-BD-01", "Cổng phụ", "IN", "TURNSTILE-BD-03-IN");
-        assertTrue("Đăng ký cổng mới thành công", "GATE-BD-03".equals(newGate.id()) && "ACTIVE".equals(newGate.status()));
+        GateView newGate = gateService.registerGate("00000000-0000-4000-8000-000000000016", "00000000-0000-4000-8000-000000000023", "00000000-0000-4000-8000-0000000000e2", "Cổng phụ", "IN", "TURNSTILE-BD-03-IN");
+        assertTrue("Đăng ký cổng mới thành công", "00000000-0000-4000-8000-000000000016".equals(newGate.id()) && "ACTIVE".equals(newGate.status()));
 
         // 1.4 Kiểm tra ràng buộc duy nhất trên turnstile_api_id (§5.1 UK)
         boolean duplicateCaught = false;
         try {
-            gateService.registerGate("GATE-BD-99", "FACTORY-BD", "EDGE-BD-01", "Cổng lỗi", "IN", "TURNSTILE-BD-01-IN");
+            gateService.registerGate("00000000-0000-4000-8000-000000000017", "00000000-0000-4000-8000-000000000023", "00000000-0000-4000-8000-0000000000e2", "Cổng lỗi", "IN", "TURNSTILE-BD-01-IN");
         } catch (IllegalStateException e) {
             duplicateCaught = true;
         }
         assertTrue("Từ chối trùng turnstile_api_id theo §5.1 UK", duplicateCaught);
 
         // 1.5 Cập nhật trạng thái cổng sang MAINTENANCE
-        GateView updated = gateService.updateGateStatus("GATE-BD-01", "MAINTENANCE");
+        GateView updated = gateService.updateGateStatus("00000000-0000-4000-8000-000000000012", "MAINTENANCE");
         assertTrue("Chuyển trạng thái cổng sang MAINTENANCE", "MAINTENANCE".equals(updated.status()));
     }
 
@@ -88,7 +88,7 @@ public final class StandaloneSystemAdminVerifier {
         );
 
         // 2.1 Múi giờ nhà máy cho Scheduler chốt kỳ công lúc 06:30 (DECISIONS.md §1)
-        ZoneId bdZone = adminService.getFactoryZoneId("FACTORY-BD");
+        ZoneId bdZone = adminService.getFactoryZoneId("00000000-0000-4000-8000-000000000023");
         assertTrue("Timezone nhà máy Bình Dương là Asia/Ho_Chi_Minh", ZoneId.of("Asia/Ho_Chi_Minh").equals(bdZone));
 
         // 2.2 Cửa sổ chống quét lặp 30 giây (BR-03)
@@ -117,8 +117,8 @@ public final class StandaloneSystemAdminVerifier {
 
         // 3.1 Ca đêm 22:00 -> 06:00 tự động nhận diện qua ngày (overnight)
         ShiftView overnight = adminService.registerShift(
-            "SHIFT-BD-NIGHT",
-            "FACTORY-BD",
+            "00000000-0000-4000-8000-000000000037",
+            "00000000-0000-4000-8000-000000000023",
             "Ca Đêm Sản Xuất",
             LocalTime.of(22, 0),
             LocalTime.of(6, 0),
@@ -128,7 +128,7 @@ public final class StandaloneSystemAdminVerifier {
         assertTrue("Tự động nhận diện ca đêm (overnight = true)", overnight.isOvernight());
 
         // 3.2 Lịch nghỉ lễ năm 2026
-        List<HolidayView> holidays = adminService.findHolidays("FACTORY-BD", 2026);
+        List<HolidayView> holidays = adminService.findHolidays("00000000-0000-4000-8000-000000000023", 2026);
         assertTrue("Danh sách ngày lễ năm 2026 có đầy đủ các dịp lễ lớn", holidays.size() >= 5);
     }
 

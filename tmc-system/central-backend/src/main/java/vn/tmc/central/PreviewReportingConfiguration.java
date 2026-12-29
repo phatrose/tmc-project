@@ -3,8 +3,9 @@ package vn.tmc.central;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -86,7 +87,8 @@ public class PreviewReportingConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(ReportingSources.ConfigurationQuery.class)
-    ReportingSources.ConfigurationQuery reportConfiguration(Administration administration) {
+    ReportingSources.ConfigurationQuery reportConfiguration(Administration administration,
+            @Autowired(required = false) JdbcTemplate jdbcTemplate, Clock clock) {
         return new ReportingSources.ConfigurationQuery() {
             @Override
             public List<ReportingSources.FactoryView> factories() {
@@ -107,18 +109,25 @@ public class PreviewReportingConfiguration {
 
             @Override
             public List<ReportingSources.EdgeHealth> edgeHealth(UUID factoryId) {
-                String rawFactoryId = administration.findAllFactories().stream()
-                        .filter(f -> toUuid(f.id()).equals(factoryId))
-                        .map(FactoryView::id)
-                        .findFirst()
-                        .orElse(factoryId.toString());
-                List<DeviceStatusView> devices = administration.getDeviceStatuses(rawFactoryId);
-                return devices.stream()
+                // Số pending/failed THẬT: hàng đợi do edge báo qua heartbeat
+                // (admin_device_statuses.pending_count/failed_count, V015) cộng
+                // xung đột sync chưa xử lý ở central.
+                // Chưa từng báo cáo hàng đợi -> -1 (chưa biết), không coi là 0,
+                // nên điều kiện chốt kỳ sẽ chặn. Heartbeat quá 90s -> OFFLINE.
+                return administration.getDeviceStatuses(null).stream()
                         .filter(d -> "EDGE_NODE".equalsIgnoreCase(d.deviceType()))
-                        .map(d -> new ReportingSources.EdgeHealth(
-                                toUuid(d.deviceId()),
-                                "ONLINE".equalsIgnoreCase(d.status()) ? "ONLINE" : "OFFLINE",
-                                0, 0))
+                        .filter(d -> factoryId.toString().equals(d.factoryId())
+                                || toUuid(d.factoryId()).equals(factoryId))
+                        .map(d -> {
+                            boolean online = "ONLINE".equalsIgnoreCase(d.status())
+                                    && d.lastHeartbeatAt() != null
+                                    && !d.lastHeartbeatAt().isBefore(clock.instant().minusSeconds(90));
+                            int[] queue = edgeQueueCounts(jdbcTemplate, d.deviceId());
+                            return new ReportingSources.EdgeHealth(
+                                    toUuid(d.deviceId()),
+                                    online ? "ONLINE" : "OFFLINE",
+                                    queue[0], queue[1]);
+                        })
                         .toList();
             }
         };
@@ -126,8 +135,31 @@ public class PreviewReportingConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(ReportingSources.RosterQuery.class)
-    ReportingSources.RosterQuery reportRoster(EmployeeManagement employees) {
+    ReportingSources.RosterQuery reportRoster(EmployeeManagement employees,
+            @Autowired(required = false) JdbcTemplate jdbcTemplate) {
         return (factoryId, date, zoneId) -> {
+            // Mục 8: shiftIds thật từ policy_assignments còn hiệu lực trong ngày
+            // (trước đây luôn Set.of() nên dashboard expected/absent luôn 0).
+            Map<UUID, Set<UUID>> shiftsByEmployee = new HashMap<>();
+            if (jdbcTemplate != null) {
+                java.sql.Timestamp dayStart = java.sql.Timestamp.from(date.atStartOfDay(zoneId).toInstant());
+                java.sql.Timestamp dayEnd = java.sql.Timestamp.from(date.plusDays(1).atStartOfDay(zoneId).toInstant());
+                jdbcTemplate.query(
+                        // Chỉ ca còn trong danh mục admin_shifts, đang active và
+                        // cùng nhà máy với nhân viên mới tính là có ca hôm nay;
+                        // valid_until là mốc loại trừ (hết hạn đúng đầu ngày = không còn hiệu lực).
+                        "SELECT pa.employee_id, pas.shift_id FROM policy_assignments pa "
+                                + "JOIN policy_assignment_shifts pas ON pas.assignment_id = pa.id "
+                                + "JOIN employees e ON e.id = pa.employee_id AND e.active = TRUE "
+                                + "JOIN admin_shifts s ON s.id = pas.shift_id AND s.active = TRUE "
+                                + "AND s.factory_id = e.factory_id "
+                                + "WHERE pa.valid_from < ? AND (pa.valid_until IS NULL OR pa.valid_until > ?)",
+                        rs -> {
+                            shiftsByEmployee
+                                    .computeIfAbsent(toUuid(rs.getString(1)), k -> new HashSet<>())
+                                    .add(toUuid(rs.getString(2)));
+                        }, dayEnd, dayStart);
+            }
             List<ReportingSources.RosterEntry> entries = new ArrayList<>();
             int page = 0;
             while (true) {
@@ -138,7 +170,7 @@ public class PreviewReportingConfiguration {
                                 toUuid(e.id()),
                                 e.departmentId() == null ? null : toUuid(e.departmentId()),
                                 e.active(),
-                                Set.of()));
+                                shiftsByEmployee.getOrDefault(toUuid(e.id()), Set.of())));
                     }
                 }
                 if (res.items().size() < 100 || (long) (page + 1) * 100 >= res.totalElements()) break;
@@ -150,9 +182,13 @@ public class PreviewReportingConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(ReportingSources.PayrollAttendance.class)
-    ReportingSources.PayrollAttendance reportPayrollAttendance(AttendanceQueries queries, Clock clock) {
+    ReportingSources.PayrollAttendance reportPayrollAttendance(AttendanceQueries queries, Clock clock,
+            @Autowired(required = false) JdbcTemplate jdbcTemplate) {
         return new ReportingSources.PayrollAttendance() {
-            private final Map<String, Integer> frozenVersions = new ConcurrentHashMap<>();
+            // Không giữ trạng thái chốt kỳ trong RAM: nguồn sự thật là
+            // payroll_periods trong DB, PayrollExportService cập nhật trạng
+            // thái CLOSED/REOPENED trong cùng transaction với snapshot/audit,
+            // và PeriodLockGuard đọc trực tiếp bảng đó khi ghi công.
 
             @Override
             public ReportingSources.PayrollAttendanceSnapshot freeze(UUID factoryId, YearMonth period, int periodVersion) {
@@ -172,24 +208,81 @@ public class PreviewReportingConfiguration {
                     if (p.items().size() < 100 || (long) (page + 1) * 100 >= p.totalElements()) break;
                     page++;
                 }
-                frozenVersions.put(factoryId + ":" + period, periodVersion);
                 return new ReportingSources.PayrollAttendanceSnapshot(factoryId, period, periodVersion, clock.instant(), rows);
             }
 
             @Override
             public void reopen(UUID factoryId, YearMonth period, int periodVersion) {
-                frozenVersions.remove(factoryId + ":" + period);
+                // Trạng thái REOPENED do PayrollExportService ghi vào
+                // payroll_periods (kèm period_history + audit) trong cùng
+                // transaction; không còn bản sao RAM cần xóa.
             }
 
             @Override
             public Optional<YearMonth> firstKnownPeriod(UUID factoryId) {
-                var events = queries.queryEvents(SYSTEM_REPORTING_ACTOR, null, factoryId, null, null, 0, 1);
-                if (events.items().isEmpty()) {
-                    return Optional.of(YearMonth.now(ZoneId.of("Asia/Ho_Chi_Minh")));
+                // Kỳ sớm nhất có dữ liệu thật (daily/event/kỳ đã biết), không
+                // lấy sự kiện mới nhất trong 7 ngày như trước (bỏ qua kỳ cũ).
+                // Không có dữ liệu -> empty, không tự bịa kỳ hiện tại.
+                if (jdbcTemplate == null) {
+                    return Optional.empty();
                 }
-                Instant occurred = events.items().get(0).envelope().occurredAt();
-                return Optional.of(YearMonth.from(occurred.atZone(ZoneId.of("Asia/Ho_Chi_Minh"))));
+                ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+                List<YearMonth> candidates = new ArrayList<>();
+                try {
+                    var workDate = jdbcTemplate.queryForObject(
+                            "SELECT MIN(work_date) FROM daily_attendance_records WHERE factory_id = ?",
+                            java.sql.Date.class, factoryId);
+                    if (workDate != null) candidates.add(YearMonth.from(workDate.toLocalDate()));
+                    var observed = jdbcTemplate.queryForObject(
+                            "SELECT MIN(observed_at) FROM attendance_events WHERE factory_id = ?",
+                            java.sql.Timestamp.class, factoryId);
+                    if (observed != null) {
+                        candidates.add(YearMonth.from(observed.toInstant().atZone(zone)));
+                    }
+                    var period = jdbcTemplate.queryForObject(
+                            "SELECT MIN(period) FROM payroll_periods WHERE factory_id = ?",
+                            String.class, factoryId);
+                    if (period != null) candidates.add(YearMonth.parse(period));
+                } catch (RuntimeException failure) {
+                    return Optional.empty();
+                }
+                return candidates.stream().min(Comparator.naturalOrder());
             }
         };
+    }
+
+    /**
+     * @return {pending, failed}; -1 nghĩa là chưa biết (edge chưa từng báo
+     *         cáo hàng đợi hoặc không đọc được DB), không phải 0.
+     */
+    static int[] edgeQueueCounts(JdbcTemplate jdbc, String deviceId) {
+        if (jdbc == null) {
+            return new int[]{-1, -1};
+        }
+        String edgeUuid = toUuid(deviceId).toString();
+        try {
+            var rows = jdbc.query(
+                    "SELECT pending_count, failed_count FROM admin_device_statuses WHERE device_id = ?",
+                    (rs, row) -> new Integer[]{
+                            (Integer) rs.getObject("pending_count"),
+                            (Integer) rs.getObject("failed_count")},
+                    deviceId);
+            if (rows.isEmpty() || rows.get(0)[0] == null || rows.get(0)[1] == null) {
+                return new int[]{-1, -1};
+            }
+            int pending = rows.get(0)[0];
+            int failed = rows.get(0)[1];
+            // Xung đột sync chưa xử lý ở central tính vào failed, trừ dấu vết
+            // PERIOD_CLOSED (đã theo dõi riêng ở late_event_rejections, thuộc
+            // kỳ đã đóng nên không chặn chốt các kỳ sau).
+            Integer conflicts = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sync_conflicts WHERE edge_id IN (?, ?) "
+                            + "AND id NOT LIKE 'CONF-PERIOD-%'",
+                    Integer.class, deviceId, edgeUuid);
+            if (conflicts != null) failed += conflicts;
+            return new int[]{pending, failed};
+        } catch (RuntimeException failure) {
+            return new int[]{-1, -1};
+        }
     }
 }

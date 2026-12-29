@@ -1,4 +1,6 @@
 # PHỤ TRÁCH: Task 8. Môi trường local thật (PostgreSQL), không mock hoặc bypass auth.
+# Mục 8 hardening: image tag truy vết, volume khóa/backup cố định, read_only,
+# cap_drop, no-new-privileges và giới hạn tài nguyên cho từng service.
 name: tmc
 services:
   postgres:
@@ -9,12 +11,28 @@ services:
       POSTGRES_PASSWORD: ${TMC_DB_PASSWORD:?Set TMC_DB_PASSWORD in .env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      # DAC_OVERRIDE: entrypoint (root) find/chown trên data dir 0700 của postgres
+      - DAC_OVERRIDE
+      - CHOWN
+      - SETUID
+      - SETGID
+      - FOWNER
+    mem_limit: 512m
+    cpus: 1.0
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d tmc']
       interval: 5s
       timeout: 3s
       retries: 20
   central:
+    image: tmc-central:${TMC_IMAGE_TAG:-0.1.0-boot4.2.1}
     build:
       context: .
       dockerfile: central-backend/Dockerfile
@@ -22,19 +40,66 @@ services:
       TMC_DB_URL: jdbc:postgresql://postgres:5432/tmc
       TMC_DB_USER: ${TMC_DB_USER:-tmc}
       TMC_DB_PASSWORD: ${TMC_DB_PASSWORD:?Set TMC_DB_PASSWORD in .env}
+      # Khóa ký QR + Action Grant nằm trên volume cố định, không mất khi recreate.
+      TMC_QR_KEYSTORE_PATH: /var/lib/tmc/keystore/qr-signing-keys.json
+      TMC_ACTION_GRANT_KEYSTORE_PATH: /var/lib/tmc/keystore/action-grant-key.json
+      TMC_BACKUP_DIR: /var/lib/tmc/backups
+      TMC_COOKIE_SECURE: ${TMC_COOKIE_SECURE:-auto}
+      # SMTP xác minh email / quên mật khẩu (để trống = chưa cấu hình, hệ
+      # thống báo rõ thay vì giả vờ gửi). Đặt giá trị thật trong .env local.
+      TMC_SMTP_HOST: ${TMC_SMTP_HOST:-}
+      TMC_SMTP_PORT: ${TMC_SMTP_PORT:-587}
+      TMC_SMTP_USERNAME: ${TMC_SMTP_USERNAME:-}
+      TMC_SMTP_PASSWORD: ${TMC_SMTP_PASSWORD:-}
+      TMC_SMTP_FROM: ${TMC_SMTP_FROM:-}
+      TMC_SMTP_AUTH: ${TMC_SMTP_AUTH:-true}
+      TMC_SMTP_STARTTLS: ${TMC_SMTP_STARTTLS:-true}
+      TMC_PUBLIC_BASE_URL: ${TMC_PUBLIC_BASE_URL:-http://127.0.0.1:5173}
+    volumes:
+      - qr-keystore:/var/lib/tmc/keystore
+      - tmc-backups:/var/lib/tmc/backups
     ports:
       - '127.0.0.1:8080:8080'
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 2.0
     depends_on:
       postgres:
         condition: service_healthy
   frontend:
+    image: tmc-frontend:${TMC_IMAGE_TAG:-0.1.0-boot4.2.1}
     build:
       context: .
       dockerfile: frontend/Dockerfile
     ports:
       - '127.0.0.1:5173:8080'
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    # Mục 7: healthcheck nginx phục vụ được trang chủ trong container
+    # (busybox wget có sẵn trong nginx-unprivileged alpine).
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
     depends_on:
       central:
         condition: service_healthy
 volumes:
   postgres-data:
+  qr-keystore:
+  tmc-backups:

@@ -4,6 +4,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getSession } from '../session.js';
 import { request } from '../api.js';
+import { Button } from '../components/ui/button.jsx';
+import { Badge } from '../components/ui/badge.jsx';
+import { Input } from '../components/ui/input.jsx';
+import { Label } from '../components/ui/label.jsx';
+import { factoryLabel, mergeFactoryOptions, normalizeFactories } from '../lib/factories.js';
+import { filterEmployeesBySearch, pageRange } from '../lib/pagination.js';
 
 function listEmployeesApi(factoryId, page = 0, size = 20, signal) {
   const params = new URLSearchParams({ page, size });
@@ -15,6 +21,12 @@ const createEmployeeApi = (data, idempotencyKey) =>
   request('/employees', { method: 'POST', body: data, idempotencyKey });
 const updateEmployeeApi = (id, data) =>
   request(`/employees/${encodeURIComponent(id)}`, { method: 'PUT', body: data });
+
+// UUID là chi tiết kỹ thuật phụ: hiển thị rút gọn, đầy đủ ở tooltip (title).
+const shortId = (value) => {
+  const text = value == null ? '' : String(value);
+  return text.length > 13 ? `${text.slice(0, 8)}…` : text;
+};
 
 function initials(name) {
   if (!name) return 'NV';
@@ -34,6 +46,8 @@ export default function EmployeePage() {
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [filterFactoryId, setFilterFactoryId] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [factories, setFactories] = useState([]);
 
   const [form, setForm] = useState({
     employeeCode: '',
@@ -72,6 +86,18 @@ export default function EmployeePage() {
   useEffect(() => {
     fetchEmployees('');
     return () => listRequest.current?.abort();
+  }, []);
+
+  // Tên nhà máy từ API (chỉ ADMIN/AUDITOR đọc được /admin/factories);
+  // vai trò khác dùng factoryIds trong phiên, nhãn dự phòng theo mã.
+  useEffect(() => {
+    const roles = getSession()?.actor?.roles || [];
+    if (!roles.includes('ADMIN') && !roles.includes('AUDITOR')) return undefined;
+    const controller = new AbortController();
+    request('/admin/factories', { signal: controller.signal })
+      .then((data) => setFactories(normalizeFactories(data)))
+      .catch(() => { /* giữ nhãn dự phòng theo factoryId */ });
+    return () => controller.abort();
   }, []);
 
   async function handleViewDetail(id) {
@@ -125,40 +151,59 @@ export default function EmployeePage() {
     }
   }
 
+  const factoryOptions = mergeFactoryOptions(factories, actor?.factoryIds || []);
+  const visibleEmployees = filterEmployeesBySearch(employees, searchQuery);
+  const range = pageRange(page, size, totalElements, employees.length);
+
   return (
     <section>
       <div className="module-heading">
         <div>
           <span className="module-label">Quản lý nhân sự</span>
           <h1>Hồ sơ nhân viên</h1>
-          <p>Tổng số trong phạm vi: <strong>{totalElements}</strong> nhân viên · Trang {page + 1}</p>
+          <p>Tổng số trong phạm vi: <strong>{totalElements}</strong> nhân viên · Đang xem {range.from}–{range.to} · Trang {page + 1}/{range.totalPages}</p>
         </div>
         {canManage && (
-          <button className="tmc-btn-primary" onClick={() => setShowForm(true)}>
+          <Button variant="default" className="tmc-btn-primary" onClick={() => setShowForm(true)}>
             + Thêm nhân viên
-          </button>
+          </Button>
         )}
       </div>
 
       <div className="tmc-toolbar">
-        <input
+        <Input
           type="search"
-          placeholder="Lọc theo mã nhà máy (factoryId UUID)…"
-          value={filterFactoryId}
-          onChange={(e) => setFilterFactoryId(e.target.value)}
+          placeholder="Tìm theo tên hoặc mã nhân viên…"
+          aria-label="Tìm theo tên hoặc mã nhân viên"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
         />
-        <button className="tmc-btn-secondary" onClick={() => fetchEmployees(filterFactoryId.trim(), 0)}>
-          Tìm kiếm
-        </button>
-        {filterFactoryId && (
-          <button
+        <select
+          aria-label="Lọc theo nhà máy"
+          value={filterFactoryId}
+          onChange={(e) => { setFilterFactoryId(e.target.value); fetchEmployees(e.target.value, 0); }}
+        >
+          <option value="">Tất cả nhà máy</option>
+          {factoryOptions.map((f) => (
+            <option key={f.id} value={f.id}>{factoryLabel(f.id, factoryOptions)}</option>
+          ))}
+        </select>
+        {(filterFactoryId || searchQuery) && (
+          <Button variant="ghost"
             className="tmc-btn-ghost"
-            onClick={() => { setFilterFactoryId(''); fetchEmployees('', 0); }}
+            onClick={() => { setFilterFactoryId(''); setSearchQuery(''); fetchEmployees('', 0); }}
           >
             Xóa lọc
-          </button>
+          </Button>
         )}
       </div>
+      {searchQuery.trim() && (
+        <p className="gs-hint" role="status">
+          API chưa hỗ trợ tìm theo tên/mã nên kết quả đang lọc trong trang hiện tại
+          ({visibleEmployees.length}/{employees.length} dòng của trang {page + 1});
+          dùng nút Trước/Sau để xem các trang còn lại.
+        </p>
+      )}
 
       {error && <div className="notice error" role="alert">{error}</div>}
 
@@ -170,8 +215,8 @@ export default function EmployeePage() {
             {formError && <div className="notice error" role="alert">{formError}</div>}
             <form onSubmit={handleCreateSubmit} className="tmc-form-grid">
               <div className="tmc-field">
-                <label htmlFor="emp-code">Mã nhân viên (*)</label>
-                <input
+                <Label htmlFor="emp-code">Mã nhân viên (*)</Label>
+                <Input
                   id="emp-code"
                   type="text"
                   required
@@ -181,8 +226,8 @@ export default function EmployeePage() {
                 />
               </div>
               <div className="tmc-field">
-                <label htmlFor="emp-name">Họ và tên (*)</label>
-                <input
+                <Label htmlFor="emp-name">Họ và tên (*)</Label>
+                <Input
                   id="emp-name"
                   type="text"
                   required
@@ -192,19 +237,22 @@ export default function EmployeePage() {
                 />
               </div>
               <div className="tmc-field">
-                <label htmlFor="emp-factory">Mã nhà máy (UUID) (*)</label>
-                <input
+                <Label htmlFor="emp-factory">Nhà máy (*)</Label>
+                <select
                   id="emp-factory"
-                  type="text"
                   required
-                  placeholder="00000000-0000-4000-8000-000000000023"
                   value={form.factoryId}
                   onChange={(e) => setForm({ ...form, factoryId: e.target.value })}
-                />
+                >
+                  <option value="">Chọn nhà máy</option>
+                  {factoryOptions.map((f) => (
+                    <option key={f.id} value={f.id}>{factoryLabel(f.id, factoryOptions)}</option>
+                  ))}
+                </select>
               </div>
               <div className="tmc-field">
-                <label htmlFor="emp-dept">Mã phòng ban (UUID, tùy chọn)</label>
-                <input
+                <Label htmlFor="emp-dept">Mã phòng ban (UUID, tùy chọn)</Label>
+                <Input
                   id="emp-dept"
                   type="text"
                   value={form.departmentId}
@@ -212,12 +260,12 @@ export default function EmployeePage() {
                 />
               </div>
               <div className="tmc-modal-actions">
-                <button type="button" className="tmc-btn-secondary" onClick={() => setShowForm(false)}>
+                <Button variant="outline" type="button" className="tmc-btn-secondary" onClick={() => setShowForm(false)}>
                   Hủy
-                </button>
-                <button type="submit" className="tmc-btn-primary" disabled={formLoading}>
+                </Button>
+                <Button variant="default" type="submit" className="tmc-btn-primary" disabled={formLoading}>
                   {formLoading ? 'Đang lưu…' : 'Lưu nhân viên'}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
@@ -241,12 +289,12 @@ export default function EmployeePage() {
               </tr>
             </thead>
             <tbody>
-              {employees.length === 0 ? (
+              {visibleEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="td-empty">Không tìm thấy nhân viên nào trong phạm vi.</td>
+                  <td colSpan={7} className="td-empty">{searchQuery.trim() ? 'Không có nhân viên khớp tìm kiếm trong trang này.' : 'Không tìm thấy nhân viên nào trong phạm vi.'}</td>
                 </tr>
               ) : (
-                employees.map((emp) => (
+                visibleEmployees.map((emp) => (
                   <tr key={emp.id}>
                     <td>
                       <div className="emp-cell">
@@ -254,23 +302,23 @@ export default function EmployeePage() {
                         <strong>{emp.displayName}</strong>
                       </div>
                     </td>
-                    <td className="mono">{emp.employeeCode}</td>
-                    <td className="mono">{emp.factoryId}</td>
-                    <td className="mono">{emp.departmentId || '—'}</td>
+                    <td className="mono" title={emp.id}>{emp.employeeCode}</td>
+                    <td title={emp.factoryId}>{factoryLabel(emp.factoryId, factoryOptions)}</td>
+                    <td title={emp.departmentId || undefined}>{emp.departmentName || (emp.departmentId ? shortId(emp.departmentId) : '—')}</td>
                     <td>
-                      <span className={`tmc-badge ${emp.active ? 'tmc-badge--success' : 'tmc-badge--danger'}`}>
+                      <Badge variant={emp.active ? 'signal' : 'destructive'} className={`tmc-badge ${emp.active ? 'tmc-badge--success' : 'tmc-badge--danger'}`}>
                         {emp.active ? 'Đang hoạt động' : 'Đã nghỉ'}
-                      </span>
+                      </Badge>
                     </td>
-                    <td><span className="tmc-badge tmc-badge--neutral">v{emp.version}</span></td>
+                    <td><Badge variant="secondary" className="tmc-badge tmc-badge--neutral">v{emp.version}</Badge></td>
                     <td>
-                      <button className="tmc-btn-ghost" onClick={() => handleViewDetail(emp.id)}>
+                      <Button variant="ghost" className="tmc-btn-ghost" onClick={() => handleViewDetail(emp.id)}>
                         Chi tiết
-                      </button>
+                      </Button>
                       {canManage && (
-                        <button className="tmc-btn-danger-ghost" onClick={() => handleToggleActive(emp)}>
+                        <Button variant={emp.active ? 'destructive' : 'signal'} className="tmc-btn-danger-ghost" onClick={() => handleToggleActive(emp)}>
                           {emp.active ? 'Hủy kích hoạt' : 'Kích hoạt'}
-                        </button>
+                        </Button>
                       )}
                     </td>
                   </tr>
@@ -281,6 +329,14 @@ export default function EmployeePage() {
         </div>
       )}
 
+      <div className="t4-pager" aria-label="Phân trang nhân sự">
+        <span>Hiển thị {range.from}–{range.to} / {totalElements} nhân viên · Trang {page + 1}/{range.totalPages}</span>
+        <Button type="button" variant="outline" size="sm" disabled={loading || page === 0}
+          onClick={() => fetchEmployees(filterFactoryId, page - 1)}>Trước</Button>
+        <Button type="button" variant="outline" size="sm" disabled={loading || page + 1 >= range.totalPages}
+          onClick={() => fetchEmployees(filterFactoryId, page + 1)}>Sau</Button>
+      </div>
+
       {selectedEmployee && (
         <div className="tmc-card" style={{ marginTop: 18 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
@@ -288,12 +344,12 @@ export default function EmployeePage() {
               <span className="module-label">Chi tiết hồ sơ</span>
               <h3>{selectedEmployee.displayName} ({selectedEmployee.employeeCode})</h3>
             </div>
-            <button className="tmc-btn-secondary" onClick={() => setSelectedEmployee(null)}>Đóng</button>
+            <Button variant="outline" className="tmc-btn-secondary" onClick={() => setSelectedEmployee(null)}>Đóng</Button>
           </div>
           <div className="tmc-detail-grid">
-            <div className="tmc-detail-item"><span>Employee ID</span><strong className="mono">{selectedEmployee.id}</strong></div>
-            <div className="tmc-detail-item"><span>Nhà máy</span><strong className="mono">{selectedEmployee.factoryId}</strong></div>
-            <div className="tmc-detail-item"><span>Phòng ban</span><strong className="mono">{selectedEmployee.departmentId || 'Chưa gán'}</strong></div>
+            <div className="tmc-detail-item"><span>Mã nhân viên</span><strong>{selectedEmployee.employeeCode}</strong><small className="mono" title={selectedEmployee.id}>ID kỹ thuật: {shortId(selectedEmployee.id)}</small></div>
+            <div className="tmc-detail-item"><span>Nhà máy</span><strong title={selectedEmployee.factoryId}>{factoryLabel(selectedEmployee.factoryId, factoryOptions)}</strong></div>
+            <div className="tmc-detail-item"><span>Phòng ban</span><strong title={selectedEmployee.departmentId || undefined}>{selectedEmployee.departmentName || (selectedEmployee.departmentId ? shortId(selectedEmployee.departmentId) : 'Chưa gán')}</strong></div>
             <div className="tmc-detail-item"><span>Trạng thái</span><strong>{selectedEmployee.active ? 'Đang hoạt động' : 'Ngừng hoạt động'}</strong></div>
             <div className="tmc-detail-item"><span>Phiên bản</span><strong>v{selectedEmployee.version}</strong></div>
             <div className="tmc-detail-item"><span>Cập nhật lúc</span><strong className="mono">{selectedEmployee.updatedAt}</strong></div>

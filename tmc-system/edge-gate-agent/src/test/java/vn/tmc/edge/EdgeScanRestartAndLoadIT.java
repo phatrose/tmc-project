@@ -1,7 +1,7 @@
 package vn.tmc.edge;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.io.FileInputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -207,6 +207,10 @@ class EdgeScanRestartAndLoadIT {
             final int perWorker = totalScans / workers;
             long[] latenciesNanos = new long[totalScans];
             AtomicInteger errors = new AtomicInteger(0);
+            // AGY Round 3: giữ body lỗi đầu tiên để chẩn đoán khi load test
+            // đỏ (trước đây chỉ có số đếm, không biết DENY vì lý do gì).
+            java.util.concurrent.atomic.AtomicReference<String> firstError =
+                    new java.util.concurrent.atomic.AtomicReference<>();
             var pool = Executors.newFixedThreadPool(workers);
             long benchStart = System.nanoTime();
             List<Future<Void>> futures = new ArrayList<>();
@@ -226,6 +230,8 @@ class EdgeScanRestartAndLoadIT {
                         latenciesNanos[idx] = elapsed;
                         if (resp.statusCode() != 200 || !resp.body().contains("\"ALLOW\"")) {
                             errors.incrementAndGet();
+                            firstError.compareAndSet(null,
+                                    "status=" + resp.statusCode() + " body=" + resp.body());
                         }
                     }
                     return null;
@@ -250,7 +256,10 @@ class EdgeScanRestartAndLoadIT {
                     "[E2E-12 LOAD] scans=%d workers=%d duration=%.2fs rps=%.1f p50=%.2fms p95=%.2fms p99=%.2fms max=%.2fms errors=%d (%.2f%%)%n",
                     totalScans, workers, totalSeconds, rps, p50Ms, p95Ms, p99Ms, maxMs, errors.get(), errorRate);
 
-            assertEquals(0, errors.get(), "Load test error count must be 0");
+            if (firstError.get() != null) {
+                System.out.println("[E2E-12 LOAD] firstError: " + firstError.get());
+            }
+            assertEquals(0, errors.get(), "Load test error count must be 0, firstError=" + firstError.get());
             assertTrue(p95Ms <= 2000.0, "p95 latency must be <= 2000ms, got: " + p95Ms + "ms");
         }
     }

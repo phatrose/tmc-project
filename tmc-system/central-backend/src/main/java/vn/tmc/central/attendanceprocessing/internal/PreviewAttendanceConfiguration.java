@@ -1,6 +1,6 @@
 package vn.tmc.central.attendanceprocessing.internal;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.*;
@@ -13,6 +13,9 @@ import vn.tmc.central.attendanceprocessing.internal.repository.InMemoryAttendanc
 import vn.tmc.central.attendanceprocessing.internal.repository.JdbcAttendanceAdjustmentRepository;
 import vn.tmc.central.attendanceprocessing.internal.repository.JdbcAttendanceRepository;
 import vn.tmc.central.attendanceprocessing.internal.repository.SyncConflictRepository;
+import vn.tmc.central.attendanceprocessing.internal.repository.UsedQrTokenRepository;
+import vn.tmc.central.attendanceprocessing.internal.repository.JdbcUsedQrTokenRepository;
+import vn.tmc.central.attendanceprocessing.internal.repository.InMemoryUsedQrTokenRepository;
 import vn.tmc.central.attendanceprocessing.internal.service.*;
 import vn.tmc.central.usermgmt.api.ActorContext;
 import vn.tmc.central.usermgmt.api.EmployeeManagement;
@@ -52,6 +55,14 @@ public class PreviewAttendanceConfiguration {
     }
 
     @Bean
+    @Primary
+    UsedQrTokenRepository previewUsedQrTokenRepository(@Autowired(required = false) JdbcTemplate jdbcTemplate) {
+        // Mục 5: chống replay bền trong DB (V016) khi có PostgreSQL.
+        return jdbcTemplate != null ? new JdbcUsedQrTokenRepository(jdbcTemplate)
+                : new InMemoryUsedQrTokenRepository();
+    }
+
+    @Bean
     AttendanceIdempotencyService attendanceIdempotencyService(
             @Autowired(required = false) JdbcTemplate jdbcTemplate,
             @Autowired(required = false) PlatformTransactionManager txManager,
@@ -64,8 +75,14 @@ public class PreviewAttendanceConfiguration {
     AttendanceAdjustmentService previewAdjustments(
             AttendanceAdjustmentRepository adjustmentRepo,
             DailyAttendanceRepository dailyRepo,
-            EmployeeManagement employeeManagement
+            EmployeeManagement employeeManagement,
+            @Autowired(required = false) JdbcTemplate jdbcTemplate,
+            @Autowired(required = false) PlatformTransactionManager txManager,
+            @Autowired(required = false) vn.tmc.central.audit.api.SecurityAuditPort audit
     ) {
+        // Khóa kỳ đọc trực tiếp payroll_periods trong DB (bền qua restart).
+        PeriodLockGuard periodLock = jdbcTemplate != null
+                ? PeriodLockGuard.jdbc(jdbcTemplate) : PeriodLockGuard.none();
         return new AttendanceAdjustmentService(adjustmentRepo, dailyRepo, employeeId -> {
             try {
                 var emp = employeeManagement.getEmployee(SYSTEM_SCOPE_LOOKUP, employeeId.toString());
@@ -73,7 +90,14 @@ public class PreviewAttendanceConfiguration {
             } catch (RuntimeException ignored) {
                 return null;
             }
-        });
+        }, employeeId -> {
+            try {
+                var emp = employeeManagement.getEmployee(SYSTEM_SCOPE_LOOKUP, employeeId.toString());
+                return emp == null ? null : emp.departmentId();
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }, periodLock, txManager, audit);
     }
 
     @Bean
@@ -82,8 +106,15 @@ public class PreviewAttendanceConfiguration {
             DailyAttendanceRepository dailyRepo,
             SyncConflictRepository conflictRepo,
             AttendanceAdjustmentService adjustments,
-            EmployeeManagement employeeManagement
+            EmployeeManagement employeeManagement,
+            UsedQrTokenRepository usedQrTokens,
+            @Autowired(required = false) JdbcTemplate jdbcTemplate,
+            @Autowired(required = false) PlatformTransactionManager txManager
     ) {
+        PeriodLockGuard periodLock = jdbcTemplate != null
+                ? PeriodLockGuard.jdbc(jdbcTemplate) : PeriodLockGuard.none();
+        LateEventStore lateEvents = jdbcTemplate != null
+                ? LateEventStore.jdbc(jdbcTemplate) : LateEventStore.inMemory();
         return new AttendanceProcessingService(eventRepo, dailyRepo, conflictRepo, adjustments, employeeId -> {
             try {
                 var emp = employeeManagement.getEmployee(SYSTEM_SCOPE_LOOKUP, employeeId.toString());
@@ -91,6 +122,13 @@ public class PreviewAttendanceConfiguration {
             } catch (RuntimeException ignored) {
                 return null;
             }
-        });
+        }, employeeId -> {
+            try {
+                var emp = employeeManagement.getEmployee(SYSTEM_SCOPE_LOOKUP, employeeId.toString());
+                return emp == null ? null : emp.factoryId();
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }, periodLock, lateEvents, usedQrTokens, txManager);
     }
 }

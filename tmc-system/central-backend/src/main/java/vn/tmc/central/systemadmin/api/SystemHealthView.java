@@ -13,8 +13,9 @@ public record SystemHealthView(
     int edgeNodesOnline,
     int edgeNodesTotal,
     int gatesActive,
+    int gatesOnline,
     int gatesTotal,
-    int syncQueuePendingCount,
+    Integer syncQueuePendingCount,
     List<String> activeAlerts,
     Instant checkedAt
 ) {}

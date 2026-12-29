@@ -38,6 +38,11 @@ public interface AttendanceQueries {
      */
     PresenceView getPresence(UUID factoryId);
 
+    /** Hiện diện theo actor: kiểm tra permission + factory scope trước khi đọc. */
+    default PresenceView getPresence(ActorContext context, UUID factoryId) {
+        throw new SecurityException("Chưa cấu hình kiểm tra scope cho presence.");
+    }
+
     /**
      * Tra cứu danh sách yêu cầu điều chỉnh công.
      */
@@ -54,6 +59,16 @@ public interface AttendanceQueries {
     Adjustment decideAdjustment(ActorContext context, UUID adjustmentId, AdjustmentDecision decision);
 
     // --- Các phương thức tương thích ngược và tiện ích tổng hợp ---
+    /** Đọc legacy theo actor: bắt buộc kiểm tra scope của nhân viên đích. */
+    default AttendanceView findAttendance(ActorContext context, String employeeId) {
+        throw new SecurityException("Chưa cấu hình kiểm tra scope cho legacy read.");
+    }
+
+    default MonthlyAttendanceSummaryView getMonthlySummary(ActorContext context, String employeeId,
+                                                           YearMonth period, String factoryId) {
+        throw new SecurityException("Chưa cấu hình kiểm tra scope cho legacy read.");
+    }
+
     AttendanceView findAttendance(String employeeId);
     List<DailyAttendanceView> queryDailyRecords(String employeeId, LocalDate fromDate, LocalDate toDate);
     MonthlyAttendanceSummaryView getMonthlySummary(String employeeId, YearMonth period, String factoryId);

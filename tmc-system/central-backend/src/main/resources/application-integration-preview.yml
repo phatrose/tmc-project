@@ -1,0 +1,8 @@
+# AGY Round 3 (2): CHỈ profile integration-preview mới cho nhân viên
+# chưa được gán Access Policy quét qua kiosk preview (kèm audit +
+# NO_POLICY_AUDITED), vì preview seed không tạo policy và default-deny
+# ở đây sẽ khóa toàn bộ kiosk preview. Mọi cấu hình khác/strict giữ
+# false trong application.yml: chưa có policy là OUTSIDE_POLICY + audit.
+tmc:
+  policy:
+    allow-unassigned-preview: true

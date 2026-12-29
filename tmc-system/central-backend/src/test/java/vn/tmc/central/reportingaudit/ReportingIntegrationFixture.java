@@ -1,15 +1,13 @@
 package vn.tmc.central.reportingaudit;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import vn.tmc.central.reportingaudit.api.ReportingSources.*;
 import vn.tmc.central.reportingaudit.api.*;
-import vn.tmc.central.reportingaudit.api.ReportingSources.*;
 import vn.tmc.central.reportingaudit.internal.adapter.*;
 import vn.tmc.central.reportingaudit.internal.service.*;
 import vn.tmc.central.usermgmt.api.Role;
-import vn.tmc.central.reportingaudit.api.ReportingSources.*;
 import vn.tmc.central.reportingaudit.api.ReportingSources.Page;
 import java.time.*;
 import java.util.*;
@@ -76,7 +74,7 @@ abstract class ReportingIntegrationFixture {
         exports=new ReportExportService(reportsRepository,access,clock);
         exportWorker=new ReportExportWorker(reportsRepository,reports,new ReportFileExporter(""),clock);
         auditQueries=new AuditQueryService(reportsRepository,access,clock);dashboard=new DashboardService(reports,configuration,roster,access,clock);
-        hr=actor(id(1),null,List.of(Role.HR),List.of("report.read","report.export","payroll.export","audit.read","audit.export"),List.of(FACTORY),List.of(),"FACTORY");
+        hr=actor(id(1),null,List.of(Role.HR),List.of("report.read","attendance.read","report.export","payroll.export","audit.read","audit.export"),List.of(FACTORY),List.of(),"FACTORY");
         employee(EMPLOYEE,DEPARTMENT);
     }
     @AfterEach void closeFixture(){if(db!=null)db.close();}

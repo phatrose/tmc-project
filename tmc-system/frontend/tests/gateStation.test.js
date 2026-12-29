@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeScanResult, describeError, validateOverrideForm, grantRequestBody, overrideRequestBody,
+import { describeScanResult, describeError, validateOverrideForm, grantRequestBody, overrideRequestBody, canEvacuate, evacuationRequestBody, describeEvacuation,
   summarizePresence, isUuid, DENY_REASONS } from '../src/lib/gateStation.js';
 
 // PHỤ TRÁCH: Task 2. Các quy tắc hiển thị từ CONTRACT-V1.md §5.
@@ -59,12 +59,12 @@ const reason = 'Điện thoại hết pin, đã đối chiếu thẻ';
 
 test('override form validation matches the contract', () => {
   assert.deepEqual(validateOverrideForm({ mode: 'MANUAL', ...ids, reason, password: 'pw' }), {});
-  assert.deepEqual(validateOverrideForm({ mode: 'EMERGENCY', ...ids, employeeId: '', reason, password: 'pw', confirmed: true }), {});
+  // Sơ tán không còn qua form mật khẩu: EMERGENCY bị form thủ công từ chối.
+  assert.ok(validateOverrideForm({ mode: 'EMERGENCY', ...ids, employeeId: '', reason, password: 'pw' }).mode);
 
   const empty = validateOverrideForm({ mode: 'MANUAL', gateId: 'x', edgeId: '', employeeId: 'y', reason: 'ngắn', password: '' });
   assert.deepEqual(Object.keys(empty).sort(), ['edgeId', 'employeeId', 'gateId', 'password', 'reason']);
 
-  assert.ok(validateOverrideForm({ mode: 'EMERGENCY', ...ids, reason, password: 'pw', confirmed: false }).confirmed);
   assert.ok(validateOverrideForm({ mode: 'MANUAL', ...ids, reason: 'x'.repeat(501), password: 'pw' }).reason);
   assert.ok(validateOverrideForm({ mode: 'NOPE', ...ids, reason, password: 'pw' }).mode);
   assert.ok(validateOverrideForm({ mode: 'MANUAL', ...ids, reason, password: 'p'.repeat(129) }).password);
@@ -77,9 +77,7 @@ test('reason length counts characters, not UTF-16 units', () => {
 test('request bodies carry employeeId only for MANUAL', () => {
   const manual = grantRequestBody({ mode: 'MANUAL', ...ids, reason, password: 'pw' });
   assert.equal(manual.employeeId, ids.employeeId);
-  const emergency = grantRequestBody({ mode: 'EMERGENCY', ...ids, reason, password: 'pw' });
-  assert.equal(emergency.employeeId, null);
-  assert.equal(overrideRequestBody({ scanId: 's', mode: 'EMERGENCY', ...ids, reason, grant: 'g' }).employeeId, null);
+  assert.equal(overrideRequestBody({ scanId: 's', mode: 'MANUAL', ...ids, reason, grant: 'g' }).employeeId, ids.employeeId);
   assert.equal(overrideRequestBody({ scanId: 's', mode: 'MANUAL', ...ids, reason, grant: 'g' }).employeeId, ids.employeeId);
 });
 
@@ -98,4 +96,30 @@ test('uuid helper accepts lowercase RFC 4122 only', () => {
   assert.equal(isUuid(withLetters), true);
   assert.equal(isUuid(withLetters.toUpperCase()), false);
   assert.equal(isUuid('nope'), false);
+});
+
+
+test('evacuation is one-tap for GUARD/ADMIN with gate.emergency, no password in body', () => {
+  assert.equal(canEvacuate(['GUARD'], ['gate.emergency']), true);
+  assert.equal(canEvacuate(['ADMIN'], ['gate.read', 'gate.emergency']), true);
+  assert.equal(canEvacuate(['EMPLOYEE'], ['employee.self']), false);
+  assert.equal(canEvacuate(['HR'], ['attendance.read']), false);
+  assert.equal(canEvacuate(['AUDITOR'], ['audit.read']), false);
+  assert.equal(canEvacuate(['ADMIN', 'AUDITOR'], ['gate.emergency']), false);
+  assert.equal(canEvacuate(['EXECUTIVE'], ['report.read']), false);
+  assert.equal(canEvacuate(['GUARD'], ['gate.override']), false);
+  const body = evacuationRequestBody({ factoryId: 'f1' });
+  assert.deepEqual(body, { factoryId: 'f1' });
+  assert.equal('password' in body, false);
+  assert.equal('grant' in body, false);
+  assert.deepEqual(evacuationRequestBody({}), {});
+});
+
+test('evacuation status banner reflects active state', () => {
+  assert.equal(describeEvacuation(null).active, false);
+  assert.equal(describeEvacuation({ active: false }).active, false);
+  const active = describeEvacuation({ active: true, gateIds: ['g1', 'g2'], activatedAt: '2026-12-28T04:00:00Z' });
+  assert.equal(active.active, true);
+  assert.match(active.title, /SƠ TÁN/);
+  assert.match(active.detail, /2 cổng/);
 });

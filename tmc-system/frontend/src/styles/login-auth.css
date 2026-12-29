@@ -1,0 +1,104 @@
+/* TMC login — split screen sạch, tông Control Room.
+   Nạp SAU premium.css trong main.jsx để không bị CSS cũ đè. */
+.login-standalone{padding:0!important;background:#fff!important;display:block!important;min-height:100dvh}
+.login-standalone .auth-shell{display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);
+  width:100%;max-width:none;min-height:100dvh;background:#fff;border:none!important;
+  border-radius:0!important;box-shadow:none;overflow:hidden}
+.login-standalone .auth-shell *,.login-standalone .auth-shell *::before,
+.login-standalone .auth-shell *::after{box-sizing:border-box}
+
+/* Panel trái: thẳng, bo tròn lớn hai góc phải */
+.login-standalone .auth-intro{position:relative;overflow:hidden;color:#F3F4F0;min-width:0;
+  padding:56px clamp(36px,4.5vw,72px);display:flex;flex-direction:column;justify-content:center;
+  background:linear-gradient(155deg,#111B29 0%,#1d2a4d 48%,#6559E8 115%);
+  border-radius:0 56px 56px 0}
+.auth-intro-image{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.auth-intro-overlay{position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(155deg,rgba(17,27,41,.72),rgba(101,89,232,.45))}
+.auth-intro:not(.has-custom-image) .auth-intro-overlay{background:
+  radial-gradient(520px 360px at 88% -8%,rgba(183,237,101,.18),transparent 60%),
+  radial-gradient(460px 340px at -12% 112%,rgba(255,255,255,.13),transparent 60%)}
+.auth-waves{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.auth-intro-content{position:relative;z-index:1;display:flex;flex-direction:column;gap:16px;max-width:460px}
+.auth-intro .login-brand-row{display:flex;align-items:center;gap:14px}
+.auth-intro .login-logo-full{width:52px;height:52px;border-radius:14px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.auth-brand-name{font-family:"Manrope","Be Vietnam Pro",sans-serif;font-size:26px;font-weight:800;letter-spacing:.02em;color:#fff}
+.auth-brand-name small{font-size:12px;font-weight:700;letter-spacing:.34em;color:#B7ED65;vertical-align:middle}
+.auth-intro h1{margin:18px 0 0;font-family:"Manrope","Be Vietnam Pro",sans-serif;
+  font-size:clamp(34px,3.4vw,48px);font-weight:800;line-height:1.15;letter-spacing:-.02em;color:#fff}
+.auth-intro p{margin:0;font-size:16.5px;line-height:1.6;color:rgba(243,244,240,.85)}
+
+/* Panel phải: form căn giữa tuyệt đối */
+.login-standalone .login-form-area{background:#fff;min-width:0;display:grid;place-items:center;
+  padding:48px clamp(24px,5vw,72px)}
+.login-standalone .login-form-panel.auth-panel{width:min(420px,100%);max-width:420px;margin:0 auto;
+  padding:0;background:transparent;border:none;box-shadow:none;
+  display:flex;flex-direction:column;justify-content:center;color:#111B29;position:relative}
+.auth-panel h2{margin:0 0 6px;font-family:"Manrope","Be Vietnam Pro",sans-serif;font-size:28px;
+  font-weight:800;letter-spacing:-.02em;color:#111B29}
+.auth-panel .login-panel-sub{margin:0 0 22px;color:#5b6575;font-size:14.5px;line-height:1.55}
+.auth-tabs-list{width:100%;display:grid;grid-template-columns:1fr 1fr;margin-bottom:26px;
+  background:#eef0f4;border-radius:999px;padding:4px}
+.auth-tabs-list [role="tab"]{border-radius:999px;font-weight:700;color:#5b6575;height:42px}
+.auth-tabs-list [role="tab"][data-state="active"]{background:#fff;color:#111B29;box-shadow:0 2px 10px rgba(17,27,41,.12)}
+.auth-panel form{display:flex;flex-direction:column;gap:16px}
+.auth-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.auth-field label{font-size:13.5px;font-weight:700;color:#111B29}
+.password-wrap{position:relative;min-width:0}
+.auth-field .password-wrap input{width:100%;height:52px;border-radius:999px;border:1.5px solid transparent;
+  background:#f1f2f6;color:#111B29;padding:0 48px 0 44px;font-size:15px;outline:none;
+  transition:border-color .15s,background .15s,box-shadow .15s}
+.auth-field .password-wrap input::placeholder{color:#98a1b0}
+.auth-field .password-wrap input:focus{background:#fff;border-color:#6559E8;box-shadow:0 0 0 4px rgba(101,89,232,.16)}
+.auth-field-icon{position:absolute;left:17px;top:50%;transform:translateY(-50%);color:#8a94a6;pointer-events:none;z-index:1}
+.password-toggle{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:38px;height:38px;
+  border:none;border-radius:999px;background:transparent;color:#8a94a6;cursor:pointer;display:grid;place-items:center}
+.password-toggle:hover{background:#e7e9f2;color:#111B29}
+.auth-remember-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13.5px;flex-wrap:wrap}
+.auth-remember{display:flex;align-items:center;gap:8px;color:#3d4656;font-weight:600;cursor:pointer}
+.auth-remember input{width:17px;height:17px;accent-color:#6559E8;cursor:pointer}
+.auth-text-btn,.auth-links button{background:none;border:none;padding:0;cursor:pointer;font:inherit;font-size:13.5px;color:#6559E8;font-weight:700}
+.auth-text-btn:hover,.auth-links button:hover{text-decoration:underline}
+.auth-links{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.auth-panel .primary-button{width:100%;height:54px;border:none;border-radius:999px;cursor:pointer;
+  background:linear-gradient(92deg,#6559E8,#7d6ff2 55%,#5548d6);color:#fff;
+  font-family:"Manrope","Be Vietnam Pro",sans-serif;font-size:16px;font-weight:800;letter-spacing:.01em;
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  box-shadow:0 12px 26px rgba(101,89,232,.34);transition:transform .15s,box-shadow .15s,opacity .15s}
+.auth-panel .primary-button:hover{transform:translateY(-1px);box-shadow:0 16px 32px rgba(101,89,232,.40);opacity:1}
+.auth-panel .primary-button:disabled{opacity:.55;cursor:default;transform:none}
+.auth-switch{margin:2px 0 0;text-align:center;font-size:14px;color:#5b6575}
+.auth-switch button{background:none;border:none;padding:0;cursor:pointer;font:inherit;font-weight:800;color:#6559E8}
+.auth-switch button:hover{text-decoration:underline}
+.auth-switch-sub{font-size:12.5px;margin-top:-8px}
+.auth-switch-sub button{font-weight:600;color:#8a94a6}
+.auth-notice{margin-top:16px;border-radius:14px}
+.auth-notice-ok{display:flex;gap:8px;align-items:flex-start;background:#eef7dc;border:1px solid #cfe6a8;
+  color:#2f4a12;padding:12px 14px;font-size:14px;line-height:1.5}
+.auth-admin-appearance{margin-top:22px;border:1px solid #e3e6ee;border-radius:16px;padding:16px;
+  display:flex;flex-direction:column;gap:10px;background:#f7f8fa;color:#111B29}
+.auth-admin-appearance h3{margin:0;font-size:14px;display:flex;align-items:center;gap:8px}
+.auth-admin-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.auth-admin-row>input:not([type="file"]){flex:1;min-width:170px;height:42px;border-radius:999px;border:1.5px solid #e3e6ee;background:#fff;padding:0 16px}
+.auth-file{flex:1;min-width:170px;font-size:13px}
+
+/* Mobile: panel trái thành header, form dưới */
+@media (max-width:900px){
+  .login-standalone .auth-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+  .login-standalone .auth-intro{padding:36px 28px 40px;border-radius:0 0 36px 36px}
+  .auth-intro h1{font-size:30px;margin-top:10px}
+  .login-standalone .login-form-area{padding:36px 24px 48px}
+}
+@media (prefers-reduced-motion:reduce){.auth-panel .primary-button{transition:none}}
+
+/* Overnight auth UX: realtime hints, password meter, dev preview, toast */
+.auth-hint{font-size:12.5px;margin:6px 0 0;line-height:1.4}
+.auth-hint.ok{color:#7ac74f}.auth-hint.bad{color:#e15e68}
+.auth-pw-meter{height:6px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0 2px}
+.auth-pw-meter span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#e15e68,#e9a94b,#b7ed65);transition:width .25s ease}
+.auth-dev-preview{border:1px dashed #e9a94b;background:rgba(233,169,75,.10);padding:12px;border-radius:12px;word-break:break-all}
+.auth-dev-preview a{color:#b7ed65;font-weight:700}
+.auth-dev-preview small{display:block;opacity:.75;margin-top:6px}
+.auth-toast{position:fixed;right:20px;bottom:20px;z-index:9999;background:#111b29;color:#f3f4f0;border:1px solid #b7ed65;border-radius:12px;padding:12px 16px;box-shadow:0 18px 50px rgba(0,0,0,.45);animation:auth-toast-in .3s ease}
+@keyframes auth-toast-in{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.auth-toast{animation:none}.auth-pw-meter span{transition:none}}

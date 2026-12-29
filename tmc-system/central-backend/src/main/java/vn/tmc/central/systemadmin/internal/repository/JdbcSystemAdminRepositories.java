@@ -282,7 +282,7 @@ public final class JdbcSystemAdminRepositories {
                         firmware_version = EXCLUDED.firmware_version,
                         ip_address = EXCLUDED.ip_address, error_message = EXCLUDED.error_message
                     """, d.deviceId(), d.deviceType(), d.name(), d.factoryId(), d.status(),
-                    Timestamp.from(d.lastHeartbeatAt()), d.firmwareVersion(), d.ipAddress(), d.errorMessage());
+                    d.lastHeartbeatAt() == null ? null : Timestamp.from(d.lastHeartbeatAt()), d.firmwareVersion(), d.ipAddress(), d.errorMessage());
         }
 
         @Override
@@ -293,7 +293,7 @@ public final class JdbcSystemAdminRepositories {
         private DeviceStatus mapDevice(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
             return new DeviceStatus(rs.getString("device_id"), rs.getString("device_type"),
                     rs.getString("name"), rs.getString("factory_id"), rs.getString("status"),
-                    rs.getTimestamp("last_heartbeat_at").toInstant(), rs.getString("firmware_version"),
+                    (rs.getTimestamp("last_heartbeat_at") == null ? null : rs.getTimestamp("last_heartbeat_at").toInstant()), rs.getString("firmware_version"),
                     rs.getString("ip_address"), rs.getString("error_message"));
         }
     }

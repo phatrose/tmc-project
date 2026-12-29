@@ -16,8 +16,8 @@ public final class InMemoryFactoryRepository implements FactoryRepository {
     private final Map<String, Factory> store = new ConcurrentHashMap<>();
 
     public InMemoryFactoryRepository() {
-        save(new Factory("FACTORY-BD", "Nhà máy Bình Dương", "Asia/Ho_Chi_Minh", "KCN VSIP 1, Thuận An, Bình Dương", "ACTIVE"));
-        save(new Factory("FACTORY-LA", "Nhà máy Long An", "Asia/Ho_Chi_Minh", "KCN Tân Đức, Đức Hòa, Long An", "ACTIVE"));
+        save(new Factory("00000000-0000-4000-8000-000000000023", "Nhà máy Bình Dương", "Asia/Ho_Chi_Minh", "KCN VSIP 1, Thuận An, Bình Dương", "ACTIVE"));
+        save(new Factory("00000000-0000-4000-8000-000000000024", "Nhà máy Long An", "Asia/Ho_Chi_Minh", "KCN Tân Đức, Đức Hòa, Long An", "ACTIVE"));
     }
 
     @Override

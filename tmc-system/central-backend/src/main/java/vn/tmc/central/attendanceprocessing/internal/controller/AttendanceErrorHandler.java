@@ -31,17 +31,17 @@ public final class AttendanceErrorHandler {
 
     @ExceptionHandler(DeviceBindingException.class)
     ResponseEntity<ApiError> deviceBinding(DeviceBindingException ex, HttpServletRequest req, HttpServletResponse res) {
-        return error(req, res, HttpStatus.FORBIDDEN, "DEVICE_BINDING_MISMATCH", ex.getMessage(), false);
+        return error(req, res, HttpStatus.FORBIDDEN, "DEVICE_BINDING_MISMATCH", "Thiết bị không khớp với cổng/nhà máy được cấp.", false);
     }
 
     @ExceptionHandler(IdempotencyConflictException.class)
     ResponseEntity<ApiError> idempotencyConflict(IdempotencyConflictException ex, HttpServletRequest req, HttpServletResponse res) {
-        return error(req, res, HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", ex.getMessage(), false);
+        return error(req, res, HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", "Khóa idempotency đã dùng cho nội dung khác.", false);
     }
 
     @ExceptionHandler({SecurityException.class, AccessDeniedException.class})
     ResponseEntity<ApiError> forbidden(RuntimeException ex, HttpServletRequest req, HttpServletResponse res) {
-        return error(req, res, HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage(), false);
+        return error(req, res, HttpStatus.FORBIDDEN, "FORBIDDEN", "Không có quyền thực hiện thao tác này.", false);
     }
 
     @ExceptionHandler(AuthenticationCredentialsNotFoundException.class)
@@ -51,14 +51,20 @@ public final class AttendanceErrorHandler {
 
     @ExceptionHandler(IllegalStateException.class)
     ResponseEntity<ApiError> conflict(IllegalStateException ex, HttpServletRequest req, HttpServletResponse res) {
-        String msg = ex.getMessage() != null ? ex.getMessage() : "Trạng thái không hợp lệ.";
-        String code = msg.contains("VERSION_CONFLICT") ? "VERSION_CONFLICT" : "INVALID_STATE";
+        String raw = ex.getMessage() == null ? "" : ex.getMessage();
+        String code = raw.contains("VERSION_CONFLICT") ? "VERSION_CONFLICT"
+                : raw.contains("PERIOD_CLOSED") ? "PERIOD_CLOSED" : "INVALID_STATE";
+        String msg = switch (code) {
+            case "VERSION_CONFLICT" -> "Phiên bản tài nguyên đã thay đổi, vui lòng tải lại.";
+            case "PERIOD_CLOSED" -> "Kỳ công đã chốt, không thể thay đổi.";
+            default -> "Trạng thái hiện tại không cho phép thao tác này.";
+        };
         return error(req, res, HttpStatus.CONFLICT, code, msg, false);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<ApiError> badRequest(IllegalArgumentException ex, HttpServletRequest req, HttpServletResponse res) {
-        return error(req, res, HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", ex.getMessage(), false);
+        return error(req, res, HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", vn.tmc.contracts.ValidationMessages.safe(ex.getMessage()), false);
     }
 
     private static ResponseEntity<ApiError> error(HttpServletRequest req, HttpServletResponse res,

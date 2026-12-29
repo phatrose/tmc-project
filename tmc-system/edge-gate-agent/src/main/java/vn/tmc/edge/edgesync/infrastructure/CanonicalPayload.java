@@ -1,10 +1,10 @@
 package vn.tmc.edge.edgesync.infrastructure;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.module.SimpleModule;
 import org.erdtman.jcs.JsonCanonicalizer;
 import vn.tmc.edge.edgesync.api.EventPayload;
 
@@ -19,13 +19,13 @@ import java.util.HexFormat;
 
 record CanonicalPayload(String text, String sha256) {
     private static final DateTimeFormatter INSTANT_FORMAT = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
-    private static final ObjectMapper MAPPER = new ObjectMapper().registerModule(
-            new JavaTimeModule().addSerializer(Instant.class, new JsonSerializer<>() {
+    private static final ObjectMapper MAPPER = tools.jackson.databind.json.JsonMapper.builder().addModule(
+            new SimpleModule().addSerializer(Instant.class, new ValueSerializer<>() {
                 @Override
-                public void serialize(Instant value, JsonGenerator generator, SerializerProvider provider) throws IOException {
+                public void serialize(Instant value, JsonGenerator generator, SerializationContext provider) {
                     generator.writeString(INSTANT_FORMAT.format(value));
                 }
-            }));
+            })).build();
 
     static CanonicalPayload encode(EventPayload payload) throws IOException {
         var canonical = new JsonCanonicalizer(MAPPER.writeValueAsString(payload)).getEncodedString();

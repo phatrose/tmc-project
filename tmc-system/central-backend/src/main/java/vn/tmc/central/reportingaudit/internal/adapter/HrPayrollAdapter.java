@@ -1,11 +1,11 @@
 package vn.tmc.central.reportingaudit.internal.adapter;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.cfg.CoercionAction;
-import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
-import com.fasterxml.jackson.databind.type.LogicalType;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.cfg.CoercionAction;
+import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.type.LogicalType;
 import vn.tmc.central.reportingaudit.internal.model.HrPayrollExchange.Receipt;
 import vn.tmc.central.reportingaudit.internal.service.*;
 import java.net.URI;
@@ -29,9 +29,12 @@ public final class HrPayrollAdapter implements HrPayrollPort {
             throw new IllegalArgumentException("HR origin must be HTTPS without credentials, path, query or fragment");
         if(timeout==null||timeout.isNegative()||timeout.isZero())throw new IllegalArgumentException("Positive HR timeout required");
         this.http=http;this.endpoint=origin==null?null:origin.resolve("/hr/v1/payroll/batches");this.credential=credential;this.timeout=timeout;
-        this.json=json.copy().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
-                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
-        this.json.coercionConfigFor(LogicalType.Integer).setCoercion(CoercionInputShape.String,CoercionAction.Fail);
+        this.json=((tools.jackson.databind.json.JsonMapper)json).rebuild()
+                .enable(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .withCoercionConfig(LogicalType.Integer,
+                        cfg -> cfg.setCoercion(CoercionInputShape.String, CoercionAction.Fail))
+                .build();
     }
 
     @Override public Receipt send(PayrollPayload.Prepared payload) {
@@ -47,7 +50,7 @@ public final class HrPayrollAdapter implements HrPayrollPort {
             if(status==401||status==403)throw new HrDeliveryException("UNAUTHENTICATED",false,"HR từ chối service credential");
             if(status!=200)throw new HrDeliveryException("VALIDATION_ERROR",false,"HR trả trạng thái không hợp lệ");
             try{return json.readValue(response.body(),Receipt.class);}
-            catch(java.io.IOException invalid){throw new HrDeliveryException("VALIDATION_ERROR",false,"ACK HR không đúng định dạng");}
+            catch(RuntimeException invalid){throw new HrDeliveryException("VALIDATION_ERROR",false,"ACK HR không đúng định dạng");}
         }catch(java.io.IOException unavailable){throw new HrDeliveryException("DEPENDENCY_UNAVAILABLE",true,"Mất kết nối hoặc quá hạn chờ HR");}
         catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new HrDeliveryException("DEPENDENCY_UNAVAILABLE",true,"Lần gửi HR bị gián đoạn");}
     }

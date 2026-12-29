@@ -1,6 +1,25 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { request } from '../api.js';
 import { createAttendanceApi } from './attendanceApi.js';
+import { Button } from '../components/ui/button.jsx';
+import { Badge } from '../components/ui/badge.jsx';
+import { Input } from '../components/ui/input.jsx';
+import { Label } from '../components/ui/label.jsx';
+import { pageRange } from '../lib/pagination.js';
+import { shortId } from '../lib/shortId.js';
+
+const PAGE_SIZE = 50;
+
+function Pager({ label, page, total, loaded, onPage }) {
+  const range = pageRange(page, PAGE_SIZE, total, loaded);
+  return (
+    <div className="t4-pager" aria-label={`Phân trang ${label}`}>
+      <span>Hiển thị {range.from}–{range.to} / {total} · Trang {page + 1}/{range.totalPages}</span>
+      <Button type="button" variant="outline" size="sm" disabled={page === 0} onClick={() => onPage(page - 1)}>Trước</Button>
+      <Button type="button" variant="outline" size="sm" disabled={page + 1 >= range.totalPages} onClick={() => onPage(page + 1)}>Sau</Button>
+    </div>
+  );
+}
 
 const attendanceApi = createAttendanceApi(request);
 
@@ -61,6 +80,8 @@ export default function AttendancePage({ session } = {}) {
   const [activeTab, setActiveTab] = useState('daily');
   const [selectedMonth, setSelectedMonth] = useState(currentYearMonth);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [toast, setToast] = useState('');
+  const showToast = (msg) => { setToast(msg); window.setTimeout(() => setToast(''), 4200); };
 
   const [apiStatus, setApiStatus] = useState('idle');
   const [apiMessage, setApiMessage] = useState('');
@@ -68,6 +89,8 @@ export default function AttendancePage({ session } = {}) {
   const [events, setEvents] = useState([]);
   const [dailyRecords, setDailyRecords] = useState([]);
   const [adjustments, setAdjustments] = useState([]);
+  const [totals, setTotals] = useState({ events: 0, records: 0, adjustments: 0 });
+  const [pages, setPages] = useState({ events: 0, records: 0, adjustments: 0 });
 
   const [formWorkDate, setFormWorkDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [formDirection, setFormDirection] = useState('OUT');
@@ -91,9 +114,9 @@ export default function AttendancePage({ session } = {}) {
     const nextMonth = month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`;
 
     Promise.all([
-      attendanceApi.listEvents({ page: 0, size: 50, signal: controller.signal }),
-      attendanceApi.listRecords({ from: fromDate, to: nextMonth, page: 0, size: 50, signal: controller.signal }),
-      attendanceApi.listAdjustments({ page: 0, size: 50, signal: controller.signal }),
+      attendanceApi.listEvents({ page: pages.events, size: PAGE_SIZE, signal: controller.signal }),
+      attendanceApi.listRecords({ from: fromDate, to: nextMonth, page: pages.records, size: PAGE_SIZE, signal: controller.signal }),
+      attendanceApi.listAdjustments({ page: pages.adjustments, size: PAGE_SIZE, signal: controller.signal }),
     ])
       .then(([evPage, recPage, adjPage]) => {
         const liveEvents = Array.isArray(evPage?.items) ? evPage.items : [];
@@ -102,11 +125,17 @@ export default function AttendancePage({ session } = {}) {
         setEvents(liveEvents);
         setDailyRecords(liveRecords);
         setAdjustments(liveAdjustments);
+        const liveTotals = {
+          events: Number(evPage?.totalElements ?? liveEvents.length),
+          records: Number(recPage?.totalElements ?? liveRecords.length),
+          adjustments: Number(adjPage?.totalElements ?? liveAdjustments.length),
+        };
+        setTotals(liveTotals);
         setApiStatus('connected');
-        const totalLive = liveEvents.length + liveRecords.length + liveAdjustments.length;
+        const totalLive = liveTotals.events + liveTotals.records + liveTotals.adjustments;
         setApiMessage(
           totalLive > 0
-            ? `Đã tải từ Central API (${liveEvents.length} sự kiện, ${liveRecords.length} ngày công, ${liveAdjustments.length} điều chỉnh).`
+            ? `Đã tải từ Central API — tổng thật: ${liveTotals.events} sự kiện, ${liveTotals.records} ngày công, ${liveTotals.adjustments} điều chỉnh (mỗi trang ${PAGE_SIZE} dòng, dùng nút Trước/Sau ở từng tab).`
             : 'Đã kết nối Central API — chưa có dữ liệu chấm công trong kỳ này.'
         );
       })
@@ -117,7 +146,7 @@ export default function AttendancePage({ session } = {}) {
       });
 
     return () => controller.abort();
-  }, [session, selectedMonth, reloadNonce]);
+  }, [session, selectedMonth, reloadNonce, pages]);
 
   const kpiData = useMemo(() => {
     const totalMinutes = dailyRecords.reduce((acc, r) => acc + (typeof r.workedMinutes === 'number' ? r.workedMinutes : 0), 0);
@@ -175,7 +204,7 @@ export default function AttendancePage({ session } = {}) {
   const handleReviewAdjustment = async (adj, approved) => {
     if (!canApprove) return;
     if (String(adj.createdBy || '') === String(actor?.userId || '')) {
-      window.alert('Người tạo không được tự phê duyệt yêu cầu điều chỉnh của chính mình.');
+      showToast('Người tạo không được tự phê duyệt yêu cầu điều chỉnh của chính mình.');
       return;
     }
     const reviewNote = window.prompt(approved ? 'Nhập ghi chú phê duyệt:' : 'Nhập lý do từ chối:');
@@ -190,16 +219,17 @@ export default function AttendancePage({ session } = {}) {
       setReloadNonce((n) => n + 1);
     } catch (err) {
       if (err?.status === 409) {
-        window.alert('Xung đột phiên bản (409): yêu cầu này vừa được người khác xử lý. Đang tải lại dữ liệu mới nhất.');
+        showToast('Xung đột phiên bản (409): yêu cầu này vừa được người khác xử lý. Đang tải lại dữ liệu mới nhất.');
         setReloadNonce((n) => n + 1);
       } else {
-        window.alert(`Không thể cập nhật quyết định: ${err?.message || 'lỗi hệ thống'}`);
+        showToast(`Không thể cập nhật quyết định: ${err?.message || 'lỗi hệ thống'}`);
       }
     }
   };
 
   return (
     <section>
+      {toast && <div className="tmc-toast" role="status">{toast}</div>}
       <div className="module-heading">
         <div>
           <span className="module-label">Chấm công</span>
@@ -207,12 +237,12 @@ export default function AttendancePage({ session } = {}) {
           <p>Dữ liệu bảng công ngày, nhật ký sự kiện bất biến (UTC) và quy trình điều chỉnh/phê duyệt công.</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className={`tmc-badge ${apiStatus === 'error' ? 'tmc-badge--danger' : 'tmc-badge--success'}`}>
+          <Badge variant={apiStatus === 'error' ? 'destructive' : 'signal'} className={`tmc-badge ${apiStatus === 'error' ? 'tmc-badge--danger' : 'tmc-badge--success'}`}>
             {apiStatus === 'loading' ? 'Đang tải…' : apiStatus === 'error' ? 'Lỗi kết nối' : 'Central API'}
-          </span>
-          <button type="button" className="tmc-btn-secondary" onClick={() => setReloadNonce((n) => n + 1)}>
+          </Badge>
+          <Button variant="outline" type="button" className="tmc-btn-secondary" onClick={() => setReloadNonce((n) => n + 1)}>
             Tải lại
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -225,9 +255,15 @@ export default function AttendancePage({ session } = {}) {
         </div>
       )}
 
+      {totals.records > dailyRecords.length && (
+        <p className="gs-hint" role="status">
+          KPI dưới đây tính trên trang bảng công đang xem ({dailyRecords.length}/{totals.records} ngày công của kỳ {selectedMonth}),
+          không phải tổng toàn kỳ — chuyển trang ở tab Bảng công ngày để xem phần còn lại.
+        </p>
+      )}
       <div className="tmc-kpi-grid">
         <div className="tmc-kpi">
-          <div className="tmc-kpi-label">Tổng giờ công ({selectedMonth})</div>
+          <div className="tmc-kpi-label">Tổng giờ công ({selectedMonth}{totals.records > dailyRecords.length ? ', trang đang xem' : ''})</div>
           <div className="tmc-kpi-value tmc-kpi-value--accent">{kpiData.totalHours.toFixed(1)} h</div>
         </div>
         <div className="tmc-kpi">
@@ -250,13 +286,13 @@ export default function AttendancePage({ session } = {}) {
 
       <div className="tmc-tabs" role="tablist" aria-label="Phân mục chấm công">
         <button role="tab" aria-selected={activeTab === 'daily'} onClick={() => setActiveTab('daily')}>
-          Bảng công ngày ({dailyRecords.length})
+          Bảng công ngày ({totals.records})
         </button>
         <button role="tab" aria-selected={activeTab === 'events'} onClick={() => setActiveTab('events')}>
-          Sự kiện bất biến ({events.length})
+          Sự kiện bất biến ({totals.events})
         </button>
         <button role="tab" aria-selected={activeTab === 'adjustments'} onClick={() => setActiveTab('adjustments')}>
-          Điều chỉnh &amp; phê duyệt ({adjustments.length})
+          Điều chỉnh &amp; phê duyệt ({totals.adjustments})
         </button>
       </div>
 
@@ -265,12 +301,12 @@ export default function AttendancePage({ session } = {}) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
             <h3>Bảng chấm công chi tiết theo ngày</h3>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <label htmlFor="att-month" style={{ fontSize: 14, fontWeight: 500 }}>Kỳ công:</label>
-              <input
+              <Label htmlFor="att-month" style={{ fontSize: 14, fontWeight: 500 }}>Kỳ công:</Label>
+              <Input
                 id="att-month"
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                onChange={(e) => { if (e.target.value) { setSelectedMonth(e.target.value); setPages((p) => ({ ...p, records: 0 })); } }}
               />
             </div>
           </div>
@@ -299,12 +335,12 @@ export default function AttendancePage({ session } = {}) {
                   dailyRecords.map((r) => (
                     <tr key={`${r.employeeId}-${r.workDate}`}>
                       <td className="mono"><strong>{formatDateVi(r.workDate)}</strong></td>
-                      <td className="mono">{r.employeeId}</td>
+                      <td className="mono" title={r.employeeId || ''}>{r.employeeName || r.employeeCode || shortId(r.employeeId)}</td>
                       <td className="mono">
-                        {r.firstIn ? formatDateTimeVi(r.firstIn) : <span className="tmc-badge tmc-badge--danger">Thiếu vào</span>}
+                        {r.firstIn ? formatDateTimeVi(r.firstIn) : <Badge variant="destructive" className="tmc-badge tmc-badge--danger">Thiếu vào</Badge>}
                       </td>
                       <td className="mono">
-                        {r.lastOut ? formatDateTimeVi(r.lastOut) : <span className="tmc-badge tmc-badge--danger">Thiếu ra</span>}
+                        {r.lastOut ? formatDateTimeVi(r.lastOut) : <Badge variant="destructive" className="tmc-badge tmc-badge--danger">Thiếu ra</Badge>}
                       </td>
                       <td>
                         <strong>
@@ -314,17 +350,17 @@ export default function AttendancePage({ session } = {}) {
                         </strong>
                       </td>
                       <td>
-                        {(r.lateMinutes || 0) > 0 && <span className="tmc-badge tmc-badge--warning">+{r.lateMinutes}p trễ</span>}{' '}
-                        {(r.earlyMinutes || 0) > 0 && <span className="tmc-badge tmc-badge--warning">-{r.earlyMinutes}p sớm</span>}
+                        {(r.lateMinutes || 0) > 0 && <Badge variant="warning" className="tmc-badge tmc-badge--warning">+{r.lateMinutes}p trễ</Badge>}{' '}
+                        {(r.earlyMinutes || 0) > 0 && <Badge variant="warning" className="tmc-badge tmc-badge--warning">-{r.earlyMinutes}p sớm</Badge>}
                         {(r.lateMinutes || 0) === 0 && (r.earlyMinutes || 0) === 0 && (
-                          <span className="tmc-badge tmc-badge--success">Đúng giờ</span>
+                          <Badge variant="signal" className="tmc-badge tmc-badge--success">Đúng giờ</Badge>
                         )}
                       </td>
                       <td>
                         {Array.isArray(r.flags) && r.flags.length > 0 ? (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                             {r.flags.map((f) => (
-                              <span key={f} className="tmc-badge tmc-badge--warning" title={f}>{anomalyText(f)}</span>
+                              <Badge variant="warning" key={f} className="tmc-badge tmc-badge--warning" title={f}>{anomalyText(f)}</Badge>
                             ))}
                           </div>
                         ) : '—'}
@@ -335,6 +371,8 @@ export default function AttendancePage({ session } = {}) {
               </tbody>
             </table>
           </div>
+          <Pager label="bảng công ngày" page={pages.records} total={totals.records} loaded={dailyRecords.length}
+            onPage={(next) => setPages((p) => ({ ...p, records: next }))} />
         </div>
       )}
 
@@ -370,18 +408,18 @@ export default function AttendancePage({ session } = {}) {
                       <tr key={env.eventId}>
                         <td className="mono">{formatDateTimeVi(env.occurredAt, true)}</td>
                         <td className="mono">{env.eventType}</td>
-                        <td className="mono">{env.gateId}</td>
+                        <td className="mono" title={env.gateId || ''}>{env.gateName || env.gateCode || shortId(env.gateId)}</td>
                         <td className="mono">{formatDateTimeVi(item.receivedAt, true)}</td>
                         <td>
                           {Array.isArray(item.flags) && item.flags.length > 0 ? (
                             item.flags.map((f) => (
-                              <span key={f} className="tmc-badge tmc-badge--danger" title={f}>{anomalyText(f)}</span>
+                              <Badge variant="destructive" key={f} className="tmc-badge tmc-badge--danger" title={f}>{anomalyText(f)}</Badge>
                             ))
                           ) : (
-                            <span className="tmc-badge tmc-badge--success">Bình thường</span>
+                            <Badge variant="signal" className="tmc-badge tmc-badge--success">Bình thường</Badge>
                           )}
                         </td>
-                        <td className="mono" style={{ color: 'var(--muted)' }}>
+                        <td className="mono" title={env.payloadSha256 || ''} style={{ color: 'var(--muted)' }}>
                           {env.payloadSha256 ? `${env.payloadSha256.slice(0, 16)}…` : '—'}
                         </td>
                       </tr>
@@ -391,6 +429,8 @@ export default function AttendancePage({ session } = {}) {
               </tbody>
             </table>
           </div>
+          <Pager label="sự kiện" page={pages.events} total={totals.events} loaded={events.length}
+            onPage={(next) => setPages((p) => ({ ...p, events: next }))} />
         </div>
       )}
 
@@ -411,22 +451,22 @@ export default function AttendancePage({ session } = {}) {
 
               <form onSubmit={handleCreateAdjustment} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, marginTop: 14 }}>
                 <div className="tmc-field">
-                  <label htmlFor="adj-date">Ngày làm việc</label>
-                  <input id="adj-date" type="date" value={formWorkDate} onChange={(e) => setFormWorkDate(e.target.value)} required />
+                  <Label htmlFor="adj-date">Ngày làm việc</Label>
+                  <Input id="adj-date" type="date" value={formWorkDate} onChange={(e) => setFormWorkDate(e.target.value)} required />
                 </div>
                 <div className="tmc-field">
-                  <label htmlFor="adj-dir">Hướng đề xuất</label>
+                  <Label htmlFor="adj-dir">Hướng đề xuất</Label>
                   <select id="adj-dir" value={formDirection} onChange={(e) => setFormDirection(e.target.value)}>
                     <option value="OUT">Bổ sung giờ ra (OUT)</option>
                     <option value="IN">Bổ sung giờ vào (IN)</option>
                   </select>
                 </div>
                 <div className="tmc-field">
-                  <label htmlFor="adj-time">Giờ đề xuất (UTC+7)</label>
-                  <input id="adj-time" type="time" value={formTime} onChange={(e) => setFormTime(e.target.value)} required />
+                  <Label htmlFor="adj-time">Giờ đề xuất (UTC+7)</Label>
+                  <Input id="adj-time" type="time" value={formTime} onChange={(e) => setFormTime(e.target.value)} required />
                 </div>
                 <div className="tmc-field" style={{ gridColumn: '1 / -1' }}>
-                  <label htmlFor="adj-reason">Lý do điều chỉnh (10–500 ký tự)</label>
+                  <Label htmlFor="adj-reason">Lý do điều chỉnh (10–500 ký tự)</Label>
                   <textarea
                     id="adj-reason"
                     rows={2}
@@ -436,9 +476,9 @@ export default function AttendancePage({ session } = {}) {
                   />
                 </div>
                 <div style={{ gridColumn: '1 / -1' }}>
-                  <button type="submit" className="tmc-btn-primary" disabled={submitting}>
+                  <Button variant="default" type="submit" className="tmc-btn-primary" disabled={submitting}>
                     {submitting ? 'Đang gửi…' : 'Gửi yêu cầu điều chỉnh'}
-                  </button>
+                  </Button>
                 </div>
               </form>
             </div>
@@ -477,25 +517,25 @@ export default function AttendancePage({ session } = {}) {
                       const canAct = canApprove && !isCreator && adj.state === 'PENDING';
                       return (
                         <tr key={adj.id}>
-                          <td className="mono"><strong>{String(adj.id).slice(0, 8)}…</strong></td>
+                          <td className="mono" title={adj.id || ''}><strong>{shortId(adj.id)}</strong></td>
                           <td className="mono">{formatDateTimeVi(adj.proposedOccurredAt)}</td>
                           <td>{adj.proposedDirection || '—'}</td>
                           <td style={{ maxWidth: 280 }}>{adj.reason}</td>
                           <td>
-                            <span className={`tmc-badge ${adj.state === 'APPROVED' ? 'tmc-badge--success' : adj.state === 'REJECTED' ? 'tmc-badge--danger' : 'tmc-badge--warning'}`}>
+                            <Badge variant={adj.state === 'APPROVED' ? 'signal' : adj.state === 'REJECTED' ? 'destructive' : 'warning'} className={`tmc-badge ${adj.state === 'APPROVED' ? 'tmc-badge--success' : adj.state === 'REJECTED' ? 'tmc-badge--danger' : 'tmc-badge--warning'}`}>
                               {adj.state}
-                            </span>
+                            </Badge>
                           </td>
                           <td>{adj.decisionReason || '—'}</td>
                           <td>
                             {adj.state === 'PENDING' && canAct ? (
                               <div style={{ display: 'flex', gap: 6 }}>
-                                <button type="button" className="tmc-btn-primary" onClick={() => handleReviewAdjustment(adj, true)}>
+                                <Button variant="default" type="button" className="tmc-btn-primary" onClick={() => handleReviewAdjustment(adj, true)}>
                                   Duyệt
-                                </button>
-                                <button type="button" className="tmc-btn-danger-ghost" onClick={() => handleReviewAdjustment(adj, false)}>
+                                </Button>
+                                <Button variant="destructive" type="button" className="tmc-btn-danger-ghost" onClick={() => handleReviewAdjustment(adj, false)}>
                                   Từ chối
-                                </button>
+                                </Button>
                               </div>
                             ) : (
                               <span style={{ color: 'var(--muted)' }}>
@@ -510,6 +550,8 @@ export default function AttendancePage({ session } = {}) {
                 </tbody>
               </table>
             </div>
+            <Pager label="điều chỉnh" page={pages.adjustments} total={totals.adjustments} loaded={adjustments.length}
+              onPage={(next) => setPages((p) => ({ ...p, adjustments: next }))} />
           </div>
         </>
       )}

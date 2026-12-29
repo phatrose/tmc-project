@@ -1,9 +1,9 @@
 package vn.tmc.edge.gatestation.infrastructure;
 
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.StreamReadFeature;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.time.Instant;
@@ -195,7 +195,7 @@ public final class Es256ActionGrantVerifier implements ActionGrantVerificationPo
     private static Map<String, Object> parseJson(byte[] bytes) {
         try {
             return JSON.readValue(bytes, new TypeReference<Map<String, Object>>() {});
-        } catch (IOException e) {
+        } catch (RuntimeException e) {
             throw new QrVerificationRejectException(QrRejectReason.INVALID_TOKEN, "JSON không hợp lệ hoặc duplicate key");
         }
     }
