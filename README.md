@@ -1,175 +1,121 @@
 # TMC — Hệ thống Kiểm soát Ra/Vào Cổng & Chấm công bằng Mã QR Động
 
-**TMC (Time & Access Management Control)** là hệ thống kiểm soát ra/vào cổng nhà máy và chấm công tự động sử dụng **mã QR động ký số bất đối xứng (ES256)** kết hợp kiến trúc **Central – Edge** cho phép quét cổng ổn định cả khi mất kết nối mạng WAN. Dự án giải quyết bài toán chống gian lận chấm công (chụp ảnh/chia sẻ QR, quét lặp), đảm bảo độ trễ mở cổng thấp tại nhà máy và đồng bộ dữ liệu minh bạch phục vụ tính lương (Payroll) và kiểm toán (Audit).
+## Giới thiệu
+
+**TMC (Time & Access Management Control)** là hệ thống kiểm soát ra/vào cổng nhà máy và chấm công tự động bằng **mã QR động ký số (ES256)** có thời hạn ngắn (60 giây, dùng một lần), giúp chống gian lận chấm công hộ (chụp ảnh, chia sẻ mã QR hoặc quét lặp) và vẫn hoạt động ổn định tại cổng ngay cả khi mất kết nối mạng.
+
+Hệ thống hỗ trợ đầy đủ quy trình vận hành cho 7 vai trò trong nhà máy:
+
+- **Nhân viên (`EMPLOYEE`):** Xem mã QR động tự làm mới 60 giây, theo dõi công cá nhân và gửi đề xuất điều chỉnh công.
+- **Kiosk & Bảo vệ (`GUARD`):** Quét mã QR qua camera trình duyệt để mở cổng, giám sát ra/vào, mở cổng thủ công có xác thực và kích hoạt **Sơ tán khẩn cấp một chạm** khi có sự cố.
+- **Giám sát & Nhân sự (`SUPERVISOR`, `HR`):** Quản lý hồ sơ nhân viên, phê duyệt điều chỉnh công, theo dõi bảng công (hỗ trợ ca đêm), chốt/mở kỳ lương và xuất báo cáo `CSV / XLSX / PDF`.
+- **Quản trị & Ban điều hành (`ADMIN`, `EXECUTIVE`):** Cấu hình nhà máy, cổng, ca làm việc, ngày lễ, phân quyền truy cập, theo dõi trạng thái thiết bị trực tuyến và xem báo cáo tổng hợp.
+- **Kiểm toán (`AUDITOR`):** Tra cứu và xuất nhật ký kiểm toán bất biến ở chế độ chỉ đọc.
 
 ---
 
 ## Link Demo
 
-- **Video & Tài liệu Demo (Google Drive):** [Xem thư mục Demo TMC](https://drive.google.com/drive/folders/1K7LSLTcJYPc474DmhGCtyL1iIF0KqQyU?usp=drive_link)
-  - URL trực tiếp: https://drive.google.com/drive/folders/1K7LSLTcJYPc474DmhGCtyL1iIF0KqQyU?usp=drive_link
+> [!TIP]
+> **Video & Tài liệu Demo (Google Drive):** [Xem thư mục Demo TMC](https://drive.google.com/drive/folders/1K7LSLTcJYPc474DmhGCtyL1iIF0KqQyU?usp=drive_link)
+>
+> URL trực tiếp: https://drive.google.com/drive/folders/1K7LSLTcJYPc474DmhGCtyL1iIF0KqQyU?usp=drive_link
 
 ---
 
-## Tính năng nổi bật
+## Hướng dẫn sử dụng
 
-- **Mã QR động ES256 & Chống giả mạo**: Cấp phát mã QR ký số ECDSA P-256 có thời hạn ngắn (60 giây), dùng một lần (`jti` chống replay), tự động làm mới trước khi hết hạn và lưu khóa ký bền vững có hỗ trợ xoay vòng (`kid` rotation).
-- **Vận hành Kiosk & Cổng tại Edge (Online / Offline-first)**: Quét QR tự động qua camera trình duyệt (`BarcodeDetector` + fallback `jsQR`), xác minh chữ ký cục bộ không phụ thuộc WAN, lưu sự kiện bất biến vào SQLite WAL và đồng bộ hàng loạt theo lô (`SyncBatch`) về Central khi có mạng.
-- **Bảo mật thiết bị mTLS & Mở cổng có giám sát**: Xác thực hai chiều mTLS giữa **Edge ↔ Central** và **Kiosk ↔ Edge** bằng `SAN URI` đối chiếu bảng provisioning (không tin header tự khai); mở cổng thủ công (`MANUAL`) hoặc khẩn cấp (`EMERGENCY`) yêu cầu tái xác thực (`Action Grant` ES256 hạn 60 giây).
-- **Chấm công, Điều chỉnh công & Khóa kỳ lương (Payroll)**: Tổng hợp công ngày tự động (hỗ trợ ca đêm), quy trình đề xuất/phê duyệt điều chỉnh công tách biệt vai trò (cấm tự duyệt, kiểm soát xung đột phiên bản `409` và `Idempotency-Key` chống gửi trùng), chốt kỳ và mở lại kỳ lương có lưu vết.
-- **Báo cáo, Xuất tệp & Nhật ký kiểm toán (Audit)**: Tra cứu bảng công và nhật ký bất biến theo phạm vi (`SELF` / `DEPARTMENT` / `FACTORY` / `GLOBAL`), tạo tác vụ xuất file **CSV / XLSX / PDF** bất đồng bộ và tải tệp trực tiếp trên giao diện web.
-- **Quản trị hệ thống & Phân quyền RBAC**: Quản lý nhà máy, cổng turnstile, ca làm việc, ngày lễ, trạng thái thiết bị, yêu cầu quyền riêng tư (DSR) và phân quyền chặt theo 7 vai trò (`EMPLOYEE`, `SUPERVISOR`, `HR`, `GUARD`, `ADMIN`, `EXECUTIVE`, `AUDITOR`).
-- **Sơ tán khẩn cấp một chạm (Evacuation)**: GUARD/ADMIN đã đăng nhập có quyền `gate.emergency` bấm nút SƠ TÁN (xác nhận một chạm chống bấm nhầm) là mở cổng ngay — không mật khẩu, không tái xác thực, không Action Grant; backend kiểm phiên/vai trò/phạm vi nhà máy (fail-closed), ghi audit kích hoạt/kết thúc/từ chối, trạng thái lưu DB (migration `V022`, bảng `gate_evacuation`).
-- **Đăng ký / Quên mật khẩu qua Gmail**: Đăng ký bằng Gmail (mặc định `EMPLOYEE`/`SELF`), xác minh email một lần trong 24 giờ, quên/đặt lại mật khẩu bằng liên kết một lần 15 phút, phản hồi đồng nhất chống dò tài khoản, đặt lại xong thu hồi mọi phiên cũ. Gửi thư thật qua Gmail SMTP (`TMC_SMTP_*` trong `tmc-system/.env`, dùng Gmail App Password); khi chưa cấu hình SMTP ở môi trường dev/preview, Local Dev Mailer hiện liên kết `DEV_PREVIEW` trên form và log `[DEV-MAIL]` (tắt cứng ở production).
-- **Cô lập production & UUID rút gọn trên UI**: seed tài khoản mẫu/kiosk-preview/HR-mock chỉ chạy ở profile `integration-preview`/`hr-mock`, không chạy ở `production` (khóa bằng `ProductionProfileIsolationIT`); giao diện hiển thị UUID kỹ thuật rút gọn ~8 ký tự (đầy đủ ở tooltip `title`), ưu tiên tên/mã nghiệp vụ.
-- **Chống brute-force / dò mật khẩu**: Đăng nhập, tái xác thực và xin Action Grant dùng chung throttle trong DB — 5 lần sai/15 phút theo tài khoản kích hoạt khóa lũy tiến 1/5/15 phút, 20 lần sai theo IP khóa IP, lỗi 401 đồng nhất, khi khóa trả `429` kèm `Retry-After`; thêm giới hạn tần suất cho đăng ký/xác minh/đặt lại mật khẩu và cấp QR.
+### 1. Chuẩn bị môi trường
 
----
+Chỉ cần cài sẵn **Docker Desktop** (có hỗ trợ `docker compose`).
 
-## Công nghệ sử dụng (Tech Stack)
+Tải mã nguồn và tạo 2 file cấu hình cục bộ từ file mẫu (cả 2 file này đều tự động bị bỏ qua bởi `.gitignore`):
 
-| Lớp / Thành phần | Công nghệ chính |
-|---|---|
-| **Central Backend** | Java 21, Spring Boot 4.2.1, Spring Security, Spring Data JPA / JDBC, Spring Modulith 2.2.0, Flyway |
-| **Edge Gate Agent** | Java 21, JDK `HttpsServer` (mTLS), SQLite (WAL mode), `java-json-canonicalization` (RFC 8785 JCS) |
-| **Cơ sở dữ liệu** | PostgreSQL 16 (Central), SQLite 3 (Edge cục bộ) |
-| **Frontend Web** | React 19, Vite 8, Tailwind CSS 4 (utilities, không Preflight), Radix UI (Slot/Tabs/Label — nền shadcn/ui), Lucide Icons (`lucide-react`), Motion (hiệu ứng chuyển động), `jsqr` (giải mã QR trên camera), bộ sinh QR thuần JS (`qrEncoder.js`), Nginx (reverse proxy) |
-| **Bảo mật & Ký số** | ES256 (ECDSA P-256 / JWS Compact), X.509 mTLS (`SAN URI`), BCrypt, Cookie phiên `HttpOnly; SameSite=Strict` + Bearer token |
-| **Kiểm thử & Hạ tầng** | JUnit 5, Mockito, Testcontainers (PostgreSQL 16), Node Test Runner, Docker & Docker Compose, k6 |
-
----
-
-## Hướng dẫn cài đặt
-
-### 1. Yêu cầu môi trường
-- **Chạy bằng Docker (khuyến nghị)**: Docker Desktop (hỗ trợ `docker compose`).
-- **Chạy / biên dịch trực tiếp từ mã nguồn**:
-  - JDK 21+ và Maven 3.9+
-  - Node.js 22.12+ và npm
-
-### 2. Tải mã nguồn và cấu hình biến môi trường
 ```bash
-git clone <url-repository>
+git clone https://github.com/phatrose/tmc-project.git
 cd tmc-project/tmc-system
-```
-
-Tạo file `.env` từ mẫu (không commit file `.env` lên Git):
-```bash
 cp .env.example .env
+cp .env.preview.example .env.verify.local
 ```
 
-Đặt mật khẩu cơ sở dữ liệu trong `.env` (chỉ placeholder dưới đây; giá trị thật không ghi vào tài liệu/code):
+Mở `tmc-system/.env` và điền mật khẩu PostgreSQL cục bộ:
+
 ```env
 TMC_DB_NAME=tmc
 TMC_DB_USER=tmc
 TMC_DB_PASSWORD=<mat-khau-postgres-cua-ban>
 ```
-Riêng preview: `TMC_PREVIEW_PASSWORD` (tối thiểu 16 ký tự) đặt trong `tmc-system/.env.verify.local` (gitignored), được `compose.preview.yml` nạp vào; thiếu file/biến thì central fail-closed, không có mật khẩu mặc định.
 
-### 3. Khởi chạy toàn bộ hệ thống bằng Docker Compose
-Chạy ở chế độ **local preview** (PostgreSQL 16 + Central Backend + Frontend Nginx + dữ liệu tài khoản mẫu):
+File `tmc-system/.env.verify.local` (copy từ [`.env.preview.example`](tmc-system/.env.preview.example)) đã đặt sẵn mật khẩu dùng thử hợp lệ (**≥16 ký tự**) cho môi trường preview:
+
+```env
+TMC_PREVIEW_PASSWORD=TmcPreview@2026!
+```
+
+### 2. Khởi chạy hệ thống
+
+Chạy lệnh sau trong thư mục `tmc-system`:
+
 ```bash
 docker compose -f compose.yml -f compose.preview.yml up -d --build
 ```
 
-*(Nếu cần chạy song song ở cổng cô lập `15173` / `18080` với volume riêng để tránh đụng dịch vụ khác trên máy:)*
+Đợi khoảng 1–2 phút cho đến khi cả 3 dịch vụ (`postgres`, `central`, `frontend`) ở trạng thái `healthy`, sau đó mở trình duyệt và truy cập:
+
+- **Ứng dụng Web TMC:** http://127.0.0.1:5173
+
+*(Nếu cổng `5173` hoặc `8080` đang bị ứng dụng khác chiếm, có thể chạy ở cổng dự phòng `15173`:)*
+
 ```bash
 docker compose -f compose.yml -f compose.preview.yml -f compose.verify.yml -p tmc-verify-isolated up -d --build
 ```
 
-Sau khi các container ở trạng thái `healthy`:
-- **Giao diện Web**: http://127.0.0.1:5173 (hoặc http://127.0.0.1:15173 nếu dùng `compose.verify.yml`)
-- **Central API Health**: http://127.0.0.1:8080/actuator/health (hoặc `18080`)
+### 3. Đăng nhập & Tài khoản dùng thử
 
----
+> [!IMPORTANT]
+> **Mật khẩu dùng thử (chế độ Preview):** `TmcPreview@2026!` *(nạp từ `TMC_PREVIEW_PASSWORD` trong `.env.verify.local`; mật khẩu cũ `123456` đã bỏ và hệ thống yêu cầu tối thiểu 16 ký tự. Chế độ production `compose.production.yml` không nạp file này và không tạo tài khoản mẫu).*
 
-## Cách sử dụng & Ví dụ
+Bạn có thể bắt đầu sử dụng bằng **1 trong 2 cách**:
 
-### 1. Tài khoản dùng thử (chế độ `integration-preview`)
-Mật khẩu lấy từ biến `TMC_PREVIEW_PASSWORD` trong `.env.verify.local` trên máy chạy (không ghi trong tài liệu). Production (`compose.production.yml`) không seed tài khoản mẫu; xóa/đổi mật khẩu toàn bộ tài khoản mẫu + `test.*` trước khi dùng thật. Chi tiết: `tmc-system/central-backend/README.md` §7.
+#### Cách 1: Dùng 6 tài khoản mẫu có sẵn (chế độ Preview)
 
-| Tài khoản | Vai trò | Phạm vi | Chức năng có thể thử |
+Tất cả 6 tài khoản dưới đây dùng chung mật khẩu **`TmcPreview@2026!`** (có thể đổi bằng cách sửa `TMC_PREVIEW_PASSWORD` ≥16 ký tự trong `.env.verify.local` rồi chạy lại `docker compose -f compose.yml -f compose.preview.yml up -d`):
+
+| Tên đăng nhập | Mật khẩu mặc định (Preview) | Vai trò | Màn hình sử dụng chính |
 |---|---|---|---|
-| `preview.admin` | `ADMIN`, `HR`, `EMPLOYEE` | `GLOBAL` | Quản trị, nhân sự, chấm công, báo cáo |
-| `admin` | `ADMIN`, `HR`, `EMPLOYEE` | `GLOBAL` | Quản trị (`#/admin`), Nhân sự (`#/employees`), Chấm công (`#/attendance`), Báo cáo & Xuất CSV/XLSX/PDF (`#/reports`) |
-| `hr` | `HR`, `EMPLOYEE` | `GLOBAL` | Quản lý nhân viên, phê duyệt điều chỉnh công, chốt kỳ Payroll |
-| `guard` | `GUARD`, `EMPLOYEE` | `FACTORY` | Vận hành cổng (`#/guard`), Kiosk quét QR (`#/kiosk`) |
-| `auditor` | `AUDITOR` | `GLOBAL` | Chỉ đọc & xuất nhật ký kiểm toán (`#/reports`, mọi thao tác ghi đều bị chặn) |
-| `emp` | `EMPLOYEE` | `SELF` | Xem mã QR động ES256 (`#/qr`), gửi yêu cầu điều chỉnh công |
-| `test.*` | đủ 7 vai trò (`test.employee`, `test.supervisor`, `test.hr`, `test.guard`, `test.admin`, `test.executive`, `test.auditor`) | theo cấu hình QC | Tài khoản kiểm thử tạo qua API trên preview, không seed trong code |
+| `admin` | `TmcPreview@2026!` | Quản trị (`ADMIN`, `HR`, `EMPLOYEE`) | Quản trị hệ thống, Nhân sự, Chấm công, Báo cáo & Xuất file |
+| `preview.admin` | `TmcPreview@2026!` | Quản trị thử nghiệm (`ADMIN`, `HR`, `EMPLOYEE`) | Tương đương `admin`, phục vụ kiểm thử nhanh toàn hệ thống |
+| `hr` | `TmcPreview@2026!` | Nhân sự (`HR`, `EMPLOYEE`) | Quản lý nhân viên, Duyệt điều chỉnh công, Chốt kỳ lương |
+| `guard` | `TmcPreview@2026!` | Bảo vệ (`GUARD`, `EMPLOYEE`) | Vận hành cổng, Sơ tán khẩn cấp, Kiosk quét QR |
+| `emp` | `TmcPreview@2026!` | Nhân viên (`EMPLOYEE`) | Xem mã QR động cá nhân, xem công và gửi điều chỉnh công |
+| `auditor` | `TmcPreview@2026!` | Kiểm toán (`AUDITOR`) | Xem & xuất nhật ký kiểm toán (chỉ đọc) |
 
-### 2. Ví dụ gọi API & kết quả đầu ra
+*(Để trải nghiệm thêm vai trò `SUPERVISOR` hoặc `EXECUTIVE`, đăng nhập `admin` → vào **Quản trị** để tạo tài khoản mới và gán vai trò tương ứng.)*
 
-**Đăng nhập lấy phiên (`POST /api/v1/auth/login`):**
-```bash
-curl -s -X POST http://127.0.0.1:8080/api/v1/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"emp","password":"<mat-khau-preview>"}'
-```
+#### Cách 2: Tự đăng ký tài khoản mới bằng Gmail
 
-Kết quả mẫu (`200 OK`, kèm header `Set-Cookie: tmc_session=...; HttpOnly; SameSite=Strict`):
-```json
-{
-  "accessToken": "<opaque-session-token>",
-  "tokenType": "Bearer",
-  "expiresAt": "2026-11-28T07:35:00.000Z",
-  "actor": {
-    "userId": "00000000-0000-4000-8000-000000000106",
-    "employeeId": "00000000-0000-4000-8000-000000000206",
-    "roles": ["EMPLOYEE"],
-    "permissions": ["employee.self"],
-    "scope": "SELF"
-  }
-}
-```
+1. Tại màn hình đăng nhập (`http://127.0.0.1:5173`), chuyển sang tab **Đăng ký**.
+2. Nhập tên hiển thị, địa chỉ `@gmail.com` và mật khẩu mạnh (**tối thiểu 12 ký tự**, gồm ít nhất 3/4 nhóm: chữ hoa, chữ thường, số, ký tự đặc biệt).
+3. Kích hoạt tài khoản qua liên kết xác minh email *(ở chế độ preview cục bộ chưa cấu hình SMTP, liên kết xác minh sẽ hiển thị trực tiếp ngay trên màn hình để bạn bấm kích hoạt)*, sau đó quay lại đăng nhập bằng Gmail và mật khẩu vừa tạo.
 
-**Lấy mã QR động ES256 (`GET /api/v1/me/qr-token`):**
-```bash
-curl -s http://127.0.0.1:8080/api/v1/me/qr-token \
-  -H "Authorization: Bearer <accessToken>"
-```
+### 4. Hướng dẫn thao tác nhanh các luồng chính
 
-Kết quả mẫu (`200 OK`, `Cache-Control: no-store`):
-```json
-{
-  "token": "<jws-es256-60-giay>",
-  "expiresAt": "2026-11-28T07:21:00.000Z"
-}
-```
+1. **Lấy mã QR & Quét qua cổng:**
+   - Đăng nhập tài khoản `emp` → vào mục **Mã QR của tôi** để hiển thị mã QR động (tự động làm mới sau mỗi 60 giây).
+   - Mở thêm một cửa sổ trình duyệt khác, đăng nhập tài khoản `guard` (hoặc `admin`) → vào mục **Kiosk quét QR** → chọn cổng và đưa mã QR vào camera để hệ thống xác thực và ghi nhận lượt vào/ra.
+2. **Vận hành cổng & Sơ tán khẩn cấp:**
+   - Đăng nhập `guard` → vào **Vận hành cổng** để xem trạng thái cổng, thực hiện mở cổng thủ công (có xác thực lại) hoặc bấm nút **Sơ tán khẩn cấp** khi có tình huống khẩn.
+3. **Theo dõi công, duyệt điều chỉnh & xuất báo cáo:**
+   - Đăng nhập `hr` hoặc `admin` → vào **Chấm công** để xem dữ liệu công theo ngày và phê duyệt các đề xuất điều chỉnh công.
+   - Vào **Báo cáo & Kỳ lương** để chốt kỳ lương hoặc xuất bảng công ra file **CSV / XLSX / PDF**.
+4. **Quản trị danh mục & thiết bị:**
+   - Đăng nhập `admin` → vào **Quản trị** để thêm/cấu hình nhà máy, cổng, ca làm việc, ngày lễ, phân quyền truy cập và theo dõi trạng thái kết nối thiết bị.
 
-### 3. Chạy các bộ kiểm thử tự động
+### 5. Dừng hệ thống
 
-```bash
-cd tmc-system
-
-# 1. Kiểm thử Central Backend (unit + PostgreSQL 16 integration qua Testcontainers)
-mvn -B -ntp -pl central-backend -am verify -Pintegration
-
-# 2. Kiểm thử Edge Gate Agent (SQLite WAL, mTLS HTTPS, Action Grant ES256)
-mvn -B -ntp -pl edge-gate-agent -am test
-
-# 3. Kiểm thử và đóng gói Frontend
-cd frontend && npm ci && npm test && npm run build
-```
-
-### 4. Dừng hệ thống
 ```bash
 cd tmc-system
 docker compose -f compose.yml -f compose.preview.yml down
-# Thêm cờ -v nếu muốn xóa luôn dữ liệu volume PostgreSQL & keystore cục bộ
 ```
 
----
-
-## Cấu trúc thư mục & Tài liệu tham khảo
-
-| Thành phần | Mô tả |
-|---|---|
-| [tmc-system/central-backend](tmc-system/central-backend) | 6 module (`usermgmt`, `qrsecurity`, `attendanceprocessing`, `reportingaudit`, `systemadmin`, `audit`), migration Flyway `V001`, `V004`–`V022` (không có `V002`/`V003`, không tái dùng hai số này; `V021` bổ sung khóa ngoại/chỉ mục cho access policy, `V022` bảng `gate_evacuation` cho sơ tán khẩn cấp); bản đồ rễ ở [central-backend/README.md](tmc-system/central-backend/README.md) |
-| [DESIGN.md](DESIGN.md) | Hệ thống thị giác TMC Control Room + quy tắc cố định giao diện |
-| [tmc-system/edge-gate-agent](tmc-system/edge-gate-agent) | 2 module Edge (`gatestation`, `edgesync`) chạy `HttpsServer` mTLS và lưu trữ cục bộ SQLite WAL |
-| [tmc-system/shared-contracts](tmc-system/shared-contracts) | DTO và hợp đồng dữ liệu dùng chung (`EventEnvelope`, `SyncBatchRequest`, `BootstrapResponse`, `QrClaims`...) |
-| [tmc-system/frontend](tmc-system/frontend) | Ứng dụng web React + Vite cho Nhân viên, Kiosk, Bảo vệ, HR, Kiểm toán và Quản trị |
-| [tmc-system/docs/CONTRACT-V1.md](tmc-system/docs/CONTRACT-V1.md) | Hợp đồng API, bảo mật, đồng bộ và quy tắc nghiệp vụ v1 |
-| [tmc-system/docs/COMPLETION-CHECKLIST.md](tmc-system/docs/COMPLETION-CHECKLIST.md) | Bảng theo dõi kiểm chứng chi tiết các hạng mục hệ thống |
-| [tmc-system/docs/MTLS-DECISION-PROPOSAL.md](tmc-system/docs/MTLS-DECISION-PROPOSAL.md) | Kiến trúc mTLS & quản lý danh tính thiết bị (môi trường tích hợp local và đề xuất production) |
+*(Thêm cờ `-v` ở cuối nếu muốn xóa toàn bộ dữ liệu mẫu và khởi tạo lại từ đầu.)*
