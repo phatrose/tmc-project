@@ -5,6 +5,7 @@
 .env
 .env.*
 !.env.example
+!.env.preview.example
 **/fixtures.local.json
 tests/evidence/*.json
 tests/evidence/*.log

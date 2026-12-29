@@ -9,6 +9,7 @@
 **/.env
 **/.env.*
 !**/.env.example
+!**/.env.preview.example
 *.pem
 *.key
 *.p12
@@ -26,6 +27,7 @@ overnight*.log
 .env
 .env.*
 !.env.example
+!.env.preview.example
 dist/
 target/
 node_modules/
